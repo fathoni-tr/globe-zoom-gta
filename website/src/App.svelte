@@ -7,7 +7,9 @@
   /** Smooth globe → street map zoom (the original library) lives on its own site. */
   const SMOOTH_URL = 'https://globezoomcore.vercel.app'
 
-  let sound = $state(false)
+  // On from the first visit. Browsers only start audio after a user gesture, and the click that
+  // picks a place is one: the first switch is already heard.
+  let sound = $state(true)
   /** The switch is a deliberate move (like picking a character): only clicks trigger it. */
   let selectedId = $state<string | null>(null)
   const selected = $derived(places.find((p) => p.id === selectedId) ?? null)
