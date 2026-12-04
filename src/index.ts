@@ -14,9 +14,10 @@ import {
 } from './geo'
 import { fibonacciCap } from './land'
 import { createLens, type Lens, type LensMarker } from './lens'
-import { thump, whoosh } from './sfx'
+import { createSwitchFx, type SwitchFx } from './grade'
+import { sfxDrone, sfxJump, sfxLand, sfxPan } from './sfx'
 import { injectStyles } from './styles'
-import { angleBetween, planSwitch, samplePlan, type Cam, type SwitchPlan } from './switch'
+import { angleBetween, planSwitch, samplePlan, segmentAt, type Cam, type SwitchPlan } from './switch'
 import type { GlobeView, GlobeZoom, GlobeZoomMarker, GlobeZoomOptions } from './types'
 
 export type * from './types'
@@ -72,8 +73,11 @@ function resolve(o: GlobeZoomOptions) {
     transition: o.transition ?? 'smooth',
     switchOpts: {
       steps: Math.max(1, Math.round(sw.steps ?? 3)),
-      stepMs: Math.max(120, sw.stepMs ?? 480),
-      holdMs: Math.max(0, sw.holdMs ?? 280),
+      stepMs: Math.max(60, sw.stepMs ?? 170),
+      holdMs: Math.max(0, sw.holdMs ?? 480),
+      dropHoldMs: Math.max(0, sw.dropHoldMs ?? 1100),
+      landMs: Math.max(200, sw.landMs ?? 850),
+      maxWaitMs: Math.max(0, sw.maxWaitMs ?? 2500),
       effects: sw.effects ?? true,
       sound: sw.sound ?? false,
       volume: Math.min(1, Math.max(0, sw.volume ?? 0.5)),
@@ -336,32 +340,29 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     fromId: string | null
     /** Destination (`null` = back to the globe). */
     toId: string | null
-    thumped: boolean
+    /** Stops the low drone that plays while the camera is up high. */
+    drone: (() => void) | null
+    /** Per segment: tiles of the view it ends on are downloaded (`undefined` = nothing to wait for). */
+    fetched: (boolean | undefined)[]
+    /** Highest segment allowed to start (the hang before it is over). */
+    passed: number
+    /** Time spent waiting at the current hang (ms). */
+    waited: number
   }
   let sw: Running | null = null
   /** Destination of the last switch. */
   let swTarget: string | null = null
   /** Marker the street map currently highlights. */
   let lensId: string | null = null
-  let fx: { el: HTMLDivElement; tint: HTMLDivElement; vignette: HTMLDivElement; flash: HTMLDivElement } | null =
-    null
-  if (switchMode) {
-    const el = document.createElement('div')
-    el.className = 'gz-fx'
-    el.setAttribute('aria-hidden', 'true')
-    const layer = (name: string) => {
-      const d = document.createElement('div')
-      d.className = `gz-fx-${name}`
-      el.append(d)
-      return d
-    }
-    fx = { el, tint: layer('tint'), vignette: layer('vignette'), flash: layer('flash') }
-    root.append(el)
-  }
+  const fx: SwitchFx | null = switchMode ? createSwitchFx() : null
+  if (fx) root.append(fx.el)
   let mood = 0
   let flash = 0
   let blurPx = 0
-  const fxShown = { filter: '', tint: '', vignette: '', flash: '' }
+  let shownFilter = ''
+  /** Destination tint (like GTA's character color) and how much of it is applied. */
+  let tintRgb: RGB = [0.19, 0.82, 0.35]
+  let tintMix = 0
 
   /** ln(scale) where a switch onto `m` ends: street level once the map is ready. */
   function endLsFor(m: GlobeZoomMarker | undefined): number {
@@ -390,24 +391,78 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       Math.log(o.scale),
       {
         steps: reduced ? 1 : s.steps,
-        stepMs: s.stepMs * (reduced ? 1.25 : 1),
+        stepMs: s.stepMs * (reduced ? 2 : 1),
         holdMs: reduced ? s.holdMs * 0.5 : s.holdMs,
+        dropHoldMs: reduced ? s.dropHoldMs * 0.5 : s.dropHoldMs,
+        landMs: s.landMs,
       },
     )
-    sw = { plan, t0: t, index: -1, fromId: lensId, toId: target?.id ?? null, thumped: false }
+    sw?.drone?.()
+    const running: Running = {
+      plan,
+      t0: t,
+      index: -1,
+      fromId: lensId,
+      toId: target?.id ?? null,
+      drone: null,
+      fetched: [],
+      passed: 0,
+      waited: 0,
+    }
+    // Start downloading the street-map tiles of every hang (and the landing) right away: the
+    // rise and the pan give them time, so each hang shows a finished map.
+    if (lens?.ready()) {
+      plan.segs.forEach((seg, i) => {
+        if (seg.kind === 'pan' || Math.exp(seg.to.ls) < o.focusScale) return
+        running.fetched[i] = false
+        const view = {
+          lat: seg.to.lat,
+          lon: seg.to.lon,
+          zoom: mapZoomForScale(seg.to.lat, Math.exp(seg.to.ls), size),
+        }
+        void lens!.prefetch([view]).then(() => {
+          running.fetched[i] = true
+        })
+      })
+    }
+    sw = running
     swTarget = target?.id ?? null
     applyRoot()
+  }
+
+  /**
+   * May segment `i` start? Like GTA streaming the world in during a switch, the camera keeps
+   * hanging until the map it will show is ready: the current view fully drawn and the next
+   * view's tiles downloaded.
+   */
+  function gateOpen(running: Running, i: number): boolean {
+    if (!lens?.ready()) return true
+    if (running.fetched[i] === false) return false
+    if (zoom >= o.focusScale && !lens.tilesLoaded()) return false
+    // Last drop: only once the landing view is fully drawn (standby map), so it never lands on
+    // an empty street map.
+    const seg = running.plan.segs[i]
+    if (seg?.last && seg.kind === 'drop' && !lens.landingLoaded()) return false
+    return true
   }
 
   function onSegment(running: Running) {
     const seg = running.plan.segs[running.index]
     if (!seg) return
     const s = o.switchOpts
+    // Every cut pops: flash, chromatic aberration, blur.
     if (seg.kind !== 'pan') flash = 1
-    if (s.sound) {
-      if (seg.kind === 'pan') whoosh(true, seg.move, s.volume * 0.35)
-      else whoosh(seg.kind === 'rise', seg.move, s.volume)
+    if (!s.sound) return
+    // A low drone holds while the camera is up (rise, hang, pan) and fades once it drops.
+    if ((seg.kind === 'rise' || seg.kind === 'pan') && !running.drone) running.drone = sfxDrone(s.volume)
+    if (seg.kind === 'drop' && running.drone) {
+      running.drone()
+      running.drone = null
     }
+    if (seg.kind === 'pan') sfxPan(seg.move, s.volume)
+    // Last cut down: the biggest hit, with a rising "wooP" into the swoop.
+    else if (seg.kind === 'drop' && seg.last) sfxLand(s.volume)
+    else sfxJump(seg.kind === 'rise', seg.move, s.volume)
   }
 
   /** One frame of the switch mode: start / advance a switch, effects, street map. */
@@ -416,24 +471,38 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     const endLs = endLsFor(target)
     const lz = Math.log(zoom)
     const prev = centerOf(phi, theta)
+    let tinting = false
     if (id !== swTarget || (!sw && Math.abs(endLs - lz) > 0.3)) startSwitch(t, target, endLs)
     if (sw) {
-      const local = t - sw.t0
+      let local = t - sw.t0
+      const next = segmentAt(sw.plan, local)
+      if (next > sw.passed) {
+        if (gateOpen(sw, next) || sw.waited >= o.switchOpts.maxWaitMs) {
+          sw.passed = next
+          sw.waited = 0
+        } else {
+          // Freeze the clock at the end of the hang.
+          const stop = sw.plan.segs[next].t0 - 0.5
+          sw.t0 += local - stop
+          sw.waited += Math.min(local - stop, 100)
+          local = stop
+        }
+      }
       const sample = samplePlan(sw.plan, local)
-      if (sample.index !== sw.index && !sample.done) {
-        sw.index = sample.index
-        onSegment(sw)
+      // A slow frame can skip a whole (short) cut, even the last one: still fire each, in order.
+      const reached = sample.done ? sw.plan.segs.length - 1 : sample.index
+      if (reached > sw.index) {
+        for (let i = sw.index + 1; i <= reached; i++) {
+          sw.index = i
+          onSegment(sw)
+        }
       }
-      const seg = sw.plan.segs[sw.index]
-      // Thump as the last drop lands (before the settle), not when it fully stops.
-      if (seg?.last && seg.kind === 'drop' && !sw.thumped && local - seg.t0 > seg.move * 0.45) {
-        sw.thumped = true
-        flash = Math.max(flash, 0.55)
-        if (o.switchOpts.sound) thump(o.switchOpts.volume)
-      }
+      // Over the destination (after the pan): tint toward its color, like GTA's character color.
+      tinting = !!sw.toId && local >= sw.plan.arriveAt
       setCam(sample.cam)
       dirty = true
       if (sample.done) {
+        sw.drone?.()
         sw = null
         applyRoot()
       } else {
@@ -451,11 +520,11 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     const vz = dt > 0 ? Math.abs(Math.log(zoom) - lz) / dt : 0
     const now = centerOf(phi, theta)
     const vp = dt > 0 && sw ? (angleBetween(prev, now) * 0.8 * zoom) / dt : 0
-    applyFx(dt, vz, vp)
+    applyFx(dt, vz, vp, tinting)
     driveLens(t, target)
   }
 
-  function applyFx(dt: number, vz: number, vp: number) {
+  function applyFx(dt: number, vz: number, vp: number, tinting: boolean) {
     if (!fx) return
     const on = o.switchOpts.effects && !reduced
     const want = on && sw ? 1 : 0
@@ -464,24 +533,16 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     if (!on) flash = 0
     const blur = on ? Math.min(2.6, 0.14 * vz + 0.3 * vp) : 0
     blurPx += (blur - blurPx) * (1 - Math.exp(-dt * 30))
-    const quiet = mood < 0.004 && blurPx < 0.04 && flash < 0.004
-    const filter = quiet
-      ? ''
-      : `saturate(${(1 - 0.6 * mood).toFixed(3)}) contrast(${(1 + 0.12 * mood).toFixed(3)}) blur(${blurPx.toFixed(2)}px)`
-    const set = (key: 'tint' | 'vignette' | 'flash', value: number) => {
-      const v = quiet ? '0' : value.toFixed(3)
-      if (fxShown[key] !== v) {
-        fxShown[key] = v
-        fx![key].style.opacity = v
-      }
+    if (tinting && sw?.toId) {
+      const m = o.markers.find((x) => x.id === sw!.toId)
+      if (m) tintRgb = toRgb(m.color, o.markerColor)
     }
-    if (filter !== fxShown.filter) {
-      fxShown.filter = filter
+    tintMix += ((tinting ? 1 : 0) - tintMix) * (1 - Math.exp(-dt * (tinting ? 2.5 : 4)))
+    const filter = fx.update(mood, flash, blurPx, tintRgb, tintMix)
+    if (filter !== shownFilter) {
+      shownFilter = filter
       root.style.filter = filter
     }
-    set('tint', 0.3 * mood)
-    set('vignette', mood)
-    set('flash', 0.6 * flash)
   }
 
   function driveLens(t: number, target: GlobeZoomMarker | undefined) {
@@ -501,8 +562,15 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       const dest = sw?.toId ? o.markers.find((m) => m.id === sw!.toId) : target
       if (dest) view = { lat: dest.lat, lon: dest.lon, zoom: mapZoomForScale(dest.lat, o.focusScale, size) }
     }
+    // Landing of the running switch (or the current view once parked), drawn ahead by the
+    // standby map.
+    let landing: { lat: number; lon: number; zoom: number } | null = null
+    const end = sw ? (sw.toId ? sw.plan.end : null) : target ? { lat: c.lat, lon: c.lon, ls: Math.log(zoom) } : null
+    if (end && Math.exp(end.ls) >= o.focusScale) {
+      landing = { lat: end.lat, lon: end.lon, zoom: mapZoomForScale(end.lat, Math.exp(end.ls), size) }
+    }
     lensId = visible ? id : null
-    lens.drive({ id, visible, arrived: visible && !sw && !!target, view })
+    lens.drive({ id, visible, arrived: visible && !sw && !!target, view, landing })
   }
 
   // ---- Setup -------------------------------------------------------------------------------
@@ -789,6 +857,7 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
   }
 
   function destroy() {
+    sw?.drone?.()
     cancelAnimationFrame(raf)
     io.disconnect()
     ro.disconnect()

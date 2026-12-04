@@ -60,11 +60,28 @@ export interface LensDrive {
   arrived: boolean
   /** Map camera (also used while hidden, to preload tiles). */
   view: { lat: number; lon: number; zoom: number } | null
+  /** Where the camera will land: drawn in advance by a hidden standby map. */
+  landing?: { lat: number; lon: number; zoom: number } | null
+}
+
+export interface LensView {
+  lat: number
+  lon: number
+  zoom: number
 }
 
 export interface Lens {
   /** MapLibre and the style are loaded. */
   ready(): boolean
+  /** Every tile of the current view is loaded and drawn. */
+  tilesLoaded(): boolean
+  /** The landing view (`drive({ landing })`) is fully drawn, ready to take over. */
+  landingLoaded(): boolean
+  /**
+   * Download the tiles of upcoming views into the HTTP cache, so they draw at once when the
+   * camera gets there. Resolves when all of them are done (or failed).
+   */
+  prefetch(views: LensView[]): Promise<void>
   /** Street-level zoom the lens flies to. */
   near: number
   /** Set the camera and visibility directly (driven mode). */
@@ -145,6 +162,7 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
 
   function refresh() {
     if (ready) (map?.getSource('markers') as GeoJSONSource | undefined)?.setData(geojson())
+    if (standbyReady) (standby?.getSource('markers') as GeoJSONSource | undefined)?.setData(geojson())
     render()
   }
 
@@ -246,16 +264,154 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
     })
   }
 
-  let lastView = ''
+  // ---- Tile prefetch -------------------------------------------------------------------------
+  /** Tile URL → download (kept so a tile is fetched once). */
+  const fetched = new Map<string, Promise<void>>()
+
+  interface TileSourceInfo {
+    tiles?: string[]
+    tileSize?: number
+    minzoom?: number
+    maxzoom?: number
+    scheme?: string
+  }
+
+  /** URLs of every tile the map will request for `v`, built exactly like MapLibre does. */
+  function tileUrls(v: LensView): string[] {
+    if (!map) return []
+    const urls: string[] = []
+    const side = container.clientWidth || ctx.size() || 800
+    const ratio = map.getPixelRatio()
+    for (const [id, spec] of Object.entries(map.getStyle()?.sources ?? {})) {
+      if (spec.type !== 'vector' && spec.type !== 'raster') continue
+      const src = map.getSource(id) as unknown as TileSourceInfo | undefined
+      const templates = src?.tiles ?? ('tiles' in spec ? spec.tiles : undefined)
+      if (!templates?.length) continue
+      const tileSize = src?.tileSize ?? 512
+      const minz = src?.minzoom ?? 0
+      const maxz = src?.maxzoom ?? 22
+      // Same covering zoom as MapLibre: floor(zoom + log2(512 / tileSize)), clamped to the source.
+      const z = Math.max(minz, Math.min(maxz, Math.floor(v.zoom + Math.log2(512 / tileSize))))
+      const n = 2 ** z
+      const lat = Math.max(-85.05, Math.min(85.05, v.lat)) * (Math.PI / 180)
+      const fx = ((v.lon + 180) / 360) * n
+      const fy = ((1 - Math.asinh(Math.tan(lat)) / Math.PI) / 2) * n
+      // On-screen size of one tile, then how many tiles half the view spans.
+      const tilePx = (512 * 2 ** v.zoom) / n
+      const half = side / 2 / tilePx
+      for (let y = Math.floor(fy - half); y <= Math.floor(fy + half); y++) {
+        if (y < 0 || y >= n) continue
+        for (let xx = Math.floor(fx - half); xx <= Math.floor(fx + half); xx++) {
+          const x = ((xx % n) + n) % n
+          const ty = src?.scheme === 'tms' ? n - y - 1 : y
+          urls.push(
+            templates[(x + y) % templates.length]
+              .replace(/{prefix}/g, (x % 16).toString(16) + (y % 16).toString(16))
+              .replace(/{z}/g, String(z))
+              .replace(/{x}/g, String(x))
+              .replace(/{y}/g, String(ty))
+              .replace(/{ratio}/g, ratio > 1 ? '@2x' : ''),
+          )
+        }
+      }
+    }
+    return urls
+  }
+
+  function prefetch(views: LensView[]): Promise<void> {
+    if (!ready || !map || typeof fetch === 'undefined') return Promise.resolve()
+    if (fetched.size > 1500) fetched.clear()
+    const jobs: Promise<void>[] = []
+    for (const v of views) {
+      for (const url of tileUrls(v)) {
+        let job = fetched.get(url)
+        if (!job) {
+          // Read the body so the response is stored; errors are fine (MapLibre retries itself).
+          job = fetch(url, { credentials: 'same-origin' })
+            .then((r) => r.arrayBuffer())
+            .then(
+              () => {},
+              () => {},
+            )
+          fetched.set(url, job)
+        }
+        jobs.push(job)
+      }
+    }
+    return Promise.all(jobs).then(() => {})
+  }
+
+  // ---- Driven mode: a visible map + a hidden standby map waiting at the landing ------------
+  // MapLibre only starts parsing and drawing the tiles of a view once the camera is there, so
+  // a fast drop lands on an empty map. The standby map sits at the landing view in advance,
+  // fully drawn, and becomes the visible map the moment the camera lands on that same view.
+  let standby: MapLibreMap | null = null
+  let standbyReady = false
+  /** View each map was last moved to. */
+  const viewKey = new WeakMap<MapLibreMap, string>()
+  /** View the standby map finished drawing (its last `idle`). */
+  let standbyIdleKey = ''
+  let landingKey = ''
+  /** Landing the maps were already swapped for. */
+  let swappedKey = ''
+
+  const normLon = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180
+  const keyOf = (v: LensView) => `${v.lat.toFixed(5)},${normLon(v.lon).toFixed(5)},${v.zoom.toFixed(3)}`
+
+  function jump(m: MapLibreMap, v: LensView) {
+    const key = keyOf(v)
+    if (viewKey.get(m) === key) return
+    viewKey.set(m, key)
+    m.jumpTo({ center: [normLon(v.lon), v.lat], zoom: Math.max(0, v.zoom) })
+  }
+
+  function swap() {
+    if (!map || !standby) return
+    const next = standby
+    standby = map
+    map = next
+    map.getContainer().classList.remove('gz-standby')
+    standby.getContainer().classList.add('gz-standby')
+    standbyIdleKey = ''
+  }
+
+  function landingLoaded(): boolean {
+    if (!standby || !standbyReady) return true
+    return landingKey !== '' && standbyIdleKey === landingKey
+  }
+
   function drive(s: LensDrive) {
     if (!ready || !map) return
     if (s.id !== currentId) setCurrent(s.id)
-    if (s.view) {
-      const lon = ((((s.view.lon + 180) % 360) + 360) % 360) - 180
-      const key = `${s.view.lat.toFixed(6)},${lon.toFixed(6)},${s.view.zoom.toFixed(4)}`
-      if (key !== lastView) {
-        lastView = key
-        map.jumpTo({ center: [lon, s.view.lat], zoom: Math.max(0, s.view.zoom) })
+    if (standby && standbyReady) {
+      const next = s.landing ? keyOf(s.landing) : ''
+      // Leaving a place we landed on with a swap: the other map came down through the
+      // zoomed-out views of this place and still has those tiles, while the visible one only
+      // ever drew street level. Both show the same view, so hand back unnoticed before rising.
+      if (
+        next !== landingKey &&
+        landingKey !== '' &&
+        landingKey === swappedKey &&
+        viewKey.get(standby) === viewKey.get(map)
+      ) {
+        swap()
+        swappedKey = ''
+      }
+    }
+    if (s.view) jump(map, s.view)
+    if (standby && standbyReady) {
+      landingKey = s.landing ? keyOf(s.landing) : ''
+      if (s.landing) jump(standby, s.landing)
+      // Landed on the view the standby map has already drawn: show that one instead.
+      if (
+        s.view &&
+        landingKey &&
+        landingKey !== swappedKey &&
+        keyOf(s.view) === landingKey &&
+        standbyIdleKey === landingKey
+      ) {
+        swappedKey = landingKey
+        swap()
       }
     }
     if (s.visible !== shown || s.arrived !== arrived) {
@@ -301,17 +457,21 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
       const style: string | StyleSpecification =
         options.style ??
         (options.cartoKey ? `${carto}?key=${encodeURIComponent(options.cartoKey)}` : carto)
-      const m = new lib.Map({
-        container,
-        style,
-        center: [0, 0],
-        zoom: 2,
-        interactive: false,
-        attributionControl: false,
-        renderWorldCopies: false,
-      })
+      const create = (target: HTMLElement) => {
+        const n = new lib.Map({
+          container: target,
+          style,
+          center: [0, 0],
+          zoom: 2,
+          interactive: false,
+          attributionControl: false,
+          renderWorldCopies: false,
+        })
+        n.on('style.load', () => addLayers(n))
+        return n
+      }
+      const m = create(container)
       map = m
-      m.on('style.load', () => addLayers(m))
       m.on('moveend', () => {
         if (ctx.driven) return
         arrived = shown && !leaving && currentId !== null
@@ -321,6 +481,22 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
         ready = true
         refresh()
         sync()
+        if (!ctx.driven || disposed) return
+        // Second, hidden map for the switch landings (created once the first one is up).
+        const target = document.createElement('div')
+        target.className = 'gz-lens-map gz-standby'
+        container.after(target)
+        const s = create(target)
+        standby = s
+        const onIdle = (which: MapLibreMap) => () => {
+          if (which === standby) standbyIdleKey = viewKey.get(which) ?? ''
+        }
+        s.on('idle', onIdle(s))
+        m.on('idle', onIdle(m))
+        s.once('load', () => {
+          standbyReady = true
+          refresh()
+        })
       })
     } catch {
       // Offline / blocked: no lens, the globe keeps working.
@@ -337,6 +513,9 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
 
   return {
     ready: () => ready && !!map,
+    tilesLoaded: () => !!map && map.areTilesLoaded(),
+    landingLoaded,
+    prefetch,
     near: NEAR,
     drive,
     sync,
@@ -351,6 +530,8 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
       clearTimeout(timer)
       map?.remove()
       map = null
+      standby?.remove()
+      standby = null
       el.remove()
     },
   }

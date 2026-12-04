@@ -77,15 +77,32 @@ export interface GlobeZoomMapOptions {
 export type GlobeZoomTransition = 'smooth' | 'switch'
 
 export interface GlobeZoomSwitchOptions {
-  /** Maximum jumps up / down per switch (short hops use fewer). Default 3. */
+  /** Jumps up and jumps down per switch. Default 3. */
   steps?: number
-  /** Duration of one jump (ms). Default 480. */
+  /** One jump (ms): short, so it reads as a cut. Default 170. */
   stepMs?: number
-  /** Hang between jumps (ms). Default 280. */
+  /** Hang after each jump up, and before / after the pan (ms). Default 480. */
   holdMs?: number
-  /** Desaturation, tint, motion blur and a flash on every jump. Default `true`. */
+  /** Hang after each jump down, longer: the world "streams in" (ms). Default 1100. */
+  dropHoldMs?: number
+  /** Final swoop down onto the place (ms). Default 850. */
+  landMs?: number
+  /**
+   * Longest extra time (ms) a hang may last while the street map of the next view is still
+   * loading. Default 2500; 0 never waits.
+   */
+  maxWaitMs?: number
+  /**
+   * GTA-style look while switching: a pop on every cut (chromatic aberration, brightness, blur),
+   * split-tone grade (teal → cream going up, the destination marker's color coming down), heavy
+   * vignette, blurred edges, film grain, motion blur. Default `true`.
+   */
   effects?: boolean
-  /** Synthesized whoosh / landing sounds (WebAudio, after a user gesture). Default `false`. */
+  /**
+   * Synthesized cinematic sound (WebAudio, after a user gesture): a sub-bass "dumm" + whoosh on
+   * every cut, a low drone while up high, a bigger hit with a rumble under the pan, and the
+   * deepest hit with a riser into the final swoop. Default `false`.
+   */
   sound?: boolean
   /** Sound volume 0..1. Default 0.5. */
   volume?: number

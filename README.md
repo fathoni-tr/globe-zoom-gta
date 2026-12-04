@@ -6,10 +6,14 @@
 
 ---
 
-- **Switch** (`transition: 'switch'`): the camera jumps up from the current place in a few quick
-  steps, pans across the globe at altitude, then drops onto the new place in the same rhythm,
-  from the dotted globe down to a [MapLibre](https://maplibre.org) street map. Desaturation,
-  motion blur and a flash on every jump, plus optional synthesized whoosh / landing sounds.
+- **Switch** (`transition: 'switch'`): GTA V's character switch. The camera cuts up from the
+  current place in 3 quick jumps, hangs, pans across the globe at altitude, then cuts down onto
+  the new place in 3 jumps with longer hangs and swoops in, from the dotted globe down to a
+  [MapLibre](https://maplibre.org) street map. Every cut pops (chromatic aberration, brightness
+  kick, blur); the image is graded cool teal on the way up and takes the destination marker's
+  color on the way down (like GTA's character colors), with a heavy vignette, blurred edges and
+  film grain. Optional cinematic sound: a sub-bass "dumm" on every cut, a low drone while up high,
+  a bigger hit under the pan and a riser into the final swoop.
 - **Smooth** (default): the globe rotates the marker to the center and zooms in at a constant
   speed; right before the zoom ends, the street map appears at exactly the same center and scale
   and keeps zooming down to street level. Clearing the focus reverses it.
@@ -151,16 +155,26 @@ globe.update({ focusId: null })  // jump back up to the spinning globe
 ```
 
 The camera is one value (center + scale) that drives the globe and, once close enough, the
-street map, so a switch can start anywhere, even in the middle of another switch. Short hops use
-fewer jumps and pan lower. A switch is a deliberate move: drive `focusId` from clicks rather than
-hover. With `prefers-reduced-motion` it uses a single jump and no blur or flash.
+street map, so a switch can start anywhere, even in the middle of another switch. Every switch
+cuts up in 3 quick jumps, hangs, pans, hangs, cuts down in 3 jumps with longer hangs, and the
+last one swoops onto the place; short hops pan lower. A switch is a deliberate move: drive
+`focusId` from clicks rather than hover. With `prefers-reduced-motion` it uses a single, slower
+jump each way and no pop, blur or flash.
+
+The street map never shows up half-loaded: when a switch starts, the tiles of every hang and of
+the landing are downloaded ahead (while the camera rises and pans), and each hang lasts until the
+map it shows is drawn and the next view is downloaded (at most `maxWaitMs` longer), the way GTA
+streams the world in during a switch.
 
 | Option | Default | |
 | --- | --- | --- |
-| `steps` | `3` | Maximum jumps up / down per switch. |
-| `stepMs` / `holdMs` | `480` / `280` | Duration of one jump / hang between jumps. |
-| `effects` | `true` | Desaturation, tint, vignette, motion blur and a flash on every jump. Tint color: `--gz-switch-tint`. |
-| `sound` | `false` | Synthesized whoosh / landing thump (WebAudio, plays after a user gesture). |
+| `steps` | `3` | Jumps up and jumps down per switch. |
+| `stepMs` | `170` | One jump: short, so it reads as a cut. |
+| `holdMs` / `dropHoldMs` | `480` / `1100` | Hang after each jump up (and before / after the pan) / after each jump down. |
+| `landMs` | `850` | Final swoop down onto the place. |
+| `maxWaitMs` | `2500` | Longest extra hang while the map is still loading; `0` never waits. |
+| `effects` | `true` | GTA-style look while switching: pop on every cut (chromatic aberration, brightness, blur), split-tone grade (teal → cream going up, destination marker color coming down), heavy vignette, blurred edges, film grain, motion blur. Fades back to normal after landing. |
+| `sound` | `false` | Synthesized cinematic sound (WebAudio, no files; plays after a user gesture): sub-bass "dumm" + whoosh on every cut, low drone while up high, bigger hit + rumble under the pan, deepest hit + riser into the final swoop; through a small reverb and a compressor. |
 | `volume` | `0.5` | Sound volume, 0..1. |
 
 `view().switching` tells whether a switch is running.
