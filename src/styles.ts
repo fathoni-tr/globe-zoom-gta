@@ -22,8 +22,7 @@ const CSS = `
 .gz-lens{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .25s ease-out}
 .gz-lens.gz-shown{opacity:1}
 .gz-lens-map,.gz-lens .maplibregl-map{position:absolute;inset:0;overflow:hidden}
-.gz-lens .gz-front{z-index:1}
-.gz-lens .gz-standby{z-index:0;opacity:.01}
+.gz-lens .gz-standby{opacity:0}
 .gz-lens .maplibregl-canvas{position:absolute;left:0;top:0}
 .gz-lens .gz-tip{top:50%;bottom:auto;margin:0;transform:translate(-50%,calc(-100% - 14px))}
 .gz-attrib{position:absolute;bottom:22%;left:50%;transform:translateX(-50%);margin:0;font-size:10px;color:var(--_gz-l2);white-space:nowrap}
@@ -39,7 +38,6 @@ const CSS = `
 .gz-fx-svg{position:absolute;width:0;height:0;overflow:hidden}
 .gz-fx-edges{-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);-webkit-mask-image:radial-gradient(closest-side,transparent 45%,#000 95%);mask-image:radial-gradient(closest-side,transparent 45%,#000 95%)}
 .gz-fx-grain{background-size:128px 128px;mix-blend-mode:overlay}
-.gz-fx-vignette{background:radial-gradient(closest-side,transparent 35%,rgb(0 0 0/.35) 65%,rgb(0 0 0/.85) 100%)}
 .gz-fx-flash{background:radial-gradient(closest-side,transparent 30%,var(--_gz-flash) 100%)}
 .gz-dark{--_gz-flash:rgb(255 255 255/.7)}
 .gz-light{--_gz-flash:rgb(30 60 90/.45)}

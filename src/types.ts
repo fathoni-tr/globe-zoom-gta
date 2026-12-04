@@ -101,8 +101,8 @@ export interface GlobeZoomSwitchOptions {
   maxWaitMs?: number
   /**
    * GTA-style look while switching: a pop on every cut (chromatic aberration, brightness, blur),
-   * split-tone grade (teal → cream going up, the destination marker's color coming down), heavy
-   * vignette, blurred edges, film grain, motion blur. Default `true`.
+   * split-tone grade (teal → cream going up, the destination marker's color coming down),
+   * blurred edges, light film grain, motion blur (no vignette). Default `true`.
    */
   effects?: boolean
   /**

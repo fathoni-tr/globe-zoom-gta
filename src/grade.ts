@@ -4,7 +4,8 @@
 //   destination's color on the way down (GTA tints the descent with the character's color);
 // - every cut pops: chromatic aberration (red / blue channels pulled apart), a brightness kick
 //   and a blur that settle within a few hundred ms;
-// - heavy dark vignette, blurred edges, animated film grain, motion blur from the camera speed.
+// - blurred edges, light animated film grain, motion blur from the camera speed. No vignette:
+//   on the large, partly off-screen demo globe it reads as a black edge / black halo.
 import type { RGB } from './color'
 
 type Ramp = [RGB, RGB, RGB]
@@ -58,7 +59,7 @@ let uid = 0
 export interface SwitchFx {
   el: HTMLDivElement
   /**
-   * `amount` 0..1 (grade, vignette, edges, grain), `flash` 0..1 (the pop of a cut), `blurPx`
+   * `amount` 0..1 (grade, edges, grain), `flash` 0..1 (the pop of a cut), `blurPx`
    * motion blur, `tint` destination color mixed in by `tintMix` 0..1.
    * Returns the CSS `filter` for the globe/map container ('' when idle).
    */
@@ -116,14 +117,13 @@ export function createSwitchFx(): SwitchFx {
   }
   const edges = layer('edges')
   const grainEl = layer('grain')
-  const vignette = layer('vignette')
   const flashEl = layer('flash')
   el.append(svg)
   const url = grain()
   if (url) grainEl.style.backgroundImage = `url(${url})`
 
-  const shown = { grade: '', split: '', edges: '', grain: '', vignette: '', flash: '' }
-  const set = (key: 'edges' | 'grain' | 'vignette' | 'flash', n: HTMLElement, v: number) => {
+  const shown = { grade: '', split: '', edges: '', grain: '', flash: '' }
+  const set = (key: 'edges' | 'grain' | 'flash', n: HTMLElement, v: number) => {
     const s = v.toFixed(3)
     if (shown[key] === s) return
     shown[key] = s
@@ -175,8 +175,7 @@ export function createSwitchFx(): SwitchFx {
     grade(quiet ? 0 : amount, tint, tintMix)
     split(quiet ? 0 : 13 * flash)
     set('edges', edges, quiet ? 0 : amount)
-    set('grain', grainEl, quiet ? 0 : 0.28 * amount)
-    set('vignette', vignette, quiet ? 0 : amount)
+    set('grain', grainEl, quiet ? 0 : 0.12 * amount)
     set('flash', flashEl, quiet ? 0 : 0.3 * flash)
     if (animate && !quiet && amount > 0.01) {
       // Live grain: jump the noise texture around every frame.
