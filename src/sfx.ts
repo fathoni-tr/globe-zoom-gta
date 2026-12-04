@@ -123,6 +123,19 @@ function boom(bus: Bus, t: number, o: BoomOptions) {
   amp.gain.exponentialRampToValueAtTime(o.level * 0.1, t + o.decay * 0.5)
   amp.gain.exponentialRampToValueAtTime(0.0001, t + o.decay)
   sub.connect(shaper).connect(tone).connect(amp)
+  // Body for small speakers: laptops / phones cannot play ~45 Hz, so a hard-saturated copy
+  // band-passed around 180 Hz adds its odd harmonics (~140 / 230 / 320 Hz). The ear fills in
+  // the missing fundamental: the same "dumm", audible without a subwoofer.
+  const drive = ac.createWaveShaper()
+  drive.curve = saturation(6)
+  drive.oversample = '2x'
+  const body = ac.createBiquadFilter()
+  body.type = 'bandpass'
+  body.frequency.value = 230
+  body.Q.value = 0.6
+  const bodyGain = ac.createGain()
+  bodyGain.gain.value = 1.3
+  sub.connect(drive).connect(body).connect(bodyGain).connect(amp)
   amp.connect(bus.dry)
   const send = ac.createGain()
   send.gain.value = o.send
@@ -310,29 +323,29 @@ function riser(bus: Bus, t: number, dur: number, level: number) {
 
 /** Dark air movement of a jump (the reference has almost nothing above ~600 Hz). */
 function jumpWhoosh(bus: Bus, t: number, dur: number, up: boolean, vol: number) {
-  whoosh(bus, t, Math.max(0.35, dur), up ? [200, 1100] : [1100, 180], 0.14 * vol, 0.2)
+  whoosh(bus, t, Math.max(0.35, dur), up ? [220, 1400] : [1400, 200], 0.3 * vol, 0.2)
 }
 
 /** One zoom step: the sub "dumm" (+ a dark whoosh). */
 function jumpVoice(bus: Bus, t: number, up: boolean, dur: number, vol: number, withBoom: boolean, withWhoosh = true) {
   if (withWhoosh) jumpWhoosh(bus, t, dur, up, vol)
   if (withBoom) {
-    boom(bus, t, { from: up ? 85 : 95, to: 46, decay: 0.75, level: 1.0 * vol, send: 0.12, thud: 220 })
+    boom(bus, t, { from: up ? 85 : 95, to: 46, decay: 0.75, level: 1.0 * vol, send: 0.12, thud: 700 })
   }
 }
 
 /** Moving to the new place: a longer sub hit, a low rumble under the pan, a dark swoosh. */
 function panVoice(bus: Bus, t: number, dur: number, vol: number) {
-  boom(bus, t, { from: 90, to: 44, glide: 0.07, decay: 1.1, level: 1.05 * vol, send: 0.18, thud: 200 })
+  boom(bus, t, { from: 90, to: 44, glide: 0.07, decay: 1.1, level: 1.05 * vol, send: 0.18, thud: 600 })
   rumble(bus, t, dur, 0.18 * vol)
-  whoosh(bus, t + 0.05, dur, [180, 800, 220], 0.1 * vol, 0.3)
+  whoosh(bus, t + 0.05, dur, [200, 1000, 240], 0.22 * vol, 0.3)
 }
 
 /** Last drop: the biggest sub hit, a riser into the swoop, and a sub tail under the glide. */
 function landVoice(bus: Bus, t: number, vol: number) {
   riser(bus, t + 0.04, 0.6, 0.12 * vol)
   jumpWhoosh(bus, t, 0.8, false, vol)
-  boom(bus, t, { from: 95, to: 45, decay: 1.0, level: 1.3 * vol, send: 0.2, thud: 240 })
+  boom(bus, t, { from: 95, to: 45, decay: 1.0, level: 1.3 * vol, send: 0.2, thud: 900 })
   subTail(bus, t + 0.05, 2.2, 0.32 * vol)
 }
 
@@ -340,14 +353,47 @@ function landVoice(bus: Bus, t: number, vol: number) {
 
 let live: Bus | null = null
 
-function play(fn: (bus: Bus, t: number) => void, delayMs = 0) {
-  if (typeof AudioContext === 'undefined') return
+function liveBus(): Bus | null {
+  const Ctx: typeof AudioContext | undefined =
+    typeof AudioContext !== 'undefined'
+      ? AudioContext
+      : (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  if (!Ctx) return null
+  if (!live) {
+    const ac = new Ctx()
+    live = createBus(ac, ac.destination)
+  }
+  return live
+}
+
+/**
+ * Unlock audio. Call it from inside a user gesture (click / touch / key): Safari and iOS only
+ * let an AudioContext start there, so a context first created later (in an animation frame)
+ * stays suspended and silent. Also plays one silent sample, which older iOS needs.
+ */
+export function unlockAudio(): void {
   try {
-    if (!live) {
-      const ac = new AudioContext()
-      live = createBus(ac, ac.destination)
-    }
-    const bus = live
+    // iOS mutes Web Audio while the ring / silent switch is on, unless the page asks for a
+    // "playback" audio session like video does (Safari 16.4+).
+    const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession
+    if (session && session.type !== 'playback') session.type = 'playback'
+    const bus = liveBus()
+    if (!bus) return
+    const ac = bus.ac as AudioContext
+    if (ac.state !== 'running') void ac.resume().catch(() => {})
+    const src = ac.createBufferSource()
+    src.buffer = ac.createBuffer(1, 1, ac.sampleRate)
+    src.connect(ac.destination)
+    src.start(0)
+  } catch {
+    // Audio unavailable: stay silent.
+  }
+}
+
+function play(fn: (bus: Bus, t: number) => void, delayMs = 0) {
+  try {
+    const bus = liveBus()
+    if (!bus) return
     const ac = bus.ac as AudioContext
     const go = () => fn(bus, ac.currentTime + 0.01 + Math.max(0, delayMs) / 1000)
     if (ac.state === 'running') go()
