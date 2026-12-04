@@ -6,10 +6,11 @@
 
 ---
 
-- **Switch** (`transition: 'switch'`): the camera jumps up from the current place in a few quick
-  steps, pans across the globe at altitude, then drops onto the new place in the same rhythm,
-  from the dotted globe down to a [MapLibre](https://maplibre.org) street map. Desaturation,
-  motion blur and a flash on every jump, plus optional synthesized whoosh / landing sounds.
+- **Switch** (`transition: 'switch'`): the camera jumps up from the current place in 3 quick
+  steps, hangs, pans across the globe at altitude, then drops onto the new place in 3 steps, from
+  the dotted globe down to a [MapLibre](https://maplibre.org) street map. GTA-style grade while
+  switching (teal shadows, cream highlights, heavy vignette, blurred edges, film grain), motion
+  blur and a flash on every jump, plus optional synthesized whoosh / landing sounds.
 - **Smooth** (default): the globe rotates the marker to the center and zooms in at a constant
   speed; right before the zoom ends, the street map appears at exactly the same center and scale
   and keeps zooming down to street level. Clearing the focus reverses it.
@@ -166,7 +167,7 @@ streams the world in during a switch.
 | `steps` | `3` | Jumps up and jumps down per switch. |
 | `stepMs` / `holdMs` | `450` / `550` | Duration of one jump / hang between jumps (and before / after the pan). |
 | `maxWaitMs` | `2500` | Longest extra hang while the map is still loading; `0` never waits. |
-| `effects` | `true` | Desaturation, tint, vignette, motion blur and a flash on every jump. Tint color: `--gz-switch-tint`. |
+| `effects` | `true` | GTA-style look while switching: teal → cream split-tone, heavy vignette, blurred edges, film grain, motion blur and a flash on every jump. Fades back to normal after landing. |
 | `sound` | `false` | Synthesized whoosh / landing thump (WebAudio, plays after a user gesture). |
 | `volume` | `0.5` | Sound volume, 0..1. |
 

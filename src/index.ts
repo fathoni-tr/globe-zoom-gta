@@ -14,6 +14,7 @@ import {
 } from './geo'
 import { fibonacciCap } from './land'
 import { createLens, type Lens, type LensMarker } from './lens'
+import { createSwitchFx, type SwitchFx } from './grade'
 import { thump, whoosh } from './sfx'
 import { injectStyles } from './styles'
 import { angleBetween, planSwitch, samplePlan, segmentAt, type Cam, type SwitchPlan } from './switch'
@@ -350,25 +351,12 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
   let swTarget: string | null = null
   /** Marker the street map currently highlights. */
   let lensId: string | null = null
-  let fx: { el: HTMLDivElement; tint: HTMLDivElement; vignette: HTMLDivElement; flash: HTMLDivElement } | null =
-    null
-  if (switchMode) {
-    const el = document.createElement('div')
-    el.className = 'gz-fx'
-    el.setAttribute('aria-hidden', 'true')
-    const layer = (name: string) => {
-      const d = document.createElement('div')
-      d.className = `gz-fx-${name}`
-      el.append(d)
-      return d
-    }
-    fx = { el, tint: layer('tint'), vignette: layer('vignette'), flash: layer('flash') }
-    root.append(el)
-  }
+  const fx: SwitchFx | null = switchMode ? createSwitchFx() : null
+  if (fx) root.append(fx.el)
   let mood = 0
   let flash = 0
   let blurPx = 0
-  const fxShown = { filter: '', tint: '', vignette: '', flash: '' }
+  let shownFilter = ''
 
   /** ln(scale) where a switch onto `m` ends: street level once the map is ready. */
   function endLsFor(m: GlobeZoomMarker | undefined): number {
@@ -527,24 +515,11 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     if (!on) flash = 0
     const blur = on ? Math.min(2.6, 0.14 * vz + 0.3 * vp) : 0
     blurPx += (blur - blurPx) * (1 - Math.exp(-dt * 30))
-    const quiet = mood < 0.004 && blurPx < 0.04 && flash < 0.004
-    const filter = quiet
-      ? ''
-      : `saturate(${(1 - 0.6 * mood).toFixed(3)}) contrast(${(1 + 0.12 * mood).toFixed(3)}) blur(${blurPx.toFixed(2)}px)`
-    const set = (key: 'tint' | 'vignette' | 'flash', value: number) => {
-      const v = quiet ? '0' : value.toFixed(3)
-      if (fxShown[key] !== v) {
-        fxShown[key] = v
-        fx![key].style.opacity = v
-      }
-    }
-    if (filter !== fxShown.filter) {
-      fxShown.filter = filter
+    const filter = fx.update(mood, flash, blurPx)
+    if (filter !== shownFilter) {
+      shownFilter = filter
       root.style.filter = filter
     }
-    set('tint', 0.3 * mood)
-    set('vignette', mood)
-    set('flash', 0.6 * flash)
   }
 
   function driveLens(t: number, target: GlobeZoomMarker | undefined) {

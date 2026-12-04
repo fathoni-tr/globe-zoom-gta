@@ -383,6 +383,21 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
   function drive(s: LensDrive) {
     if (!ready || !map) return
     if (s.id !== currentId) setCurrent(s.id)
+    if (standby && standbyReady) {
+      const next = s.landing ? keyOf(s.landing) : ''
+      // Leaving a place we landed on with a swap: the other map came down through the
+      // zoomed-out views of this place and still has those tiles, while the visible one only
+      // ever drew street level. Both show the same view, so hand back unnoticed before rising.
+      if (
+        next !== landingKey &&
+        landingKey !== '' &&
+        landingKey === swappedKey &&
+        viewKey.get(standby) === viewKey.get(map)
+      ) {
+        swap()
+        swappedKey = ''
+      }
+    }
     if (s.view) jump(map, s.view)
     if (standby && standbyReady) {
       landingKey = s.landing ? keyOf(s.landing) : ''

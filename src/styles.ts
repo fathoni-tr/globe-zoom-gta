@@ -33,9 +33,11 @@ const CSS = `
 .gz-switching .gz-lens .gz-attrib{opacity:0}
 .gz-fx{position:absolute;inset:0;pointer-events:none}
 .gz-fx>div{position:absolute;inset:0;opacity:0;will-change:opacity}
-.gz-fx-tint{background:var(--gz-switch-tint,#2b6c8a);mix-blend-mode:color}
+.gz-fx-svg{position:absolute;width:0;height:0;overflow:hidden}
+.gz-fx-edges{-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);-webkit-mask-image:radial-gradient(closest-side,transparent 45%,#000 95%);mask-image:radial-gradient(closest-side,transparent 45%,#000 95%)}
+.gz-fx-grain{background-size:128px 128px;mix-blend-mode:overlay}
+.gz-fx-vignette{background:radial-gradient(closest-side,transparent 35%,rgb(0 0 0/.35) 65%,rgb(0 0 0/.85) 100%)}
 .gz-fx-flash{background:radial-gradient(closest-side,transparent 30%,var(--_gz-flash) 100%)}
-.gz-fx-vignette{background:radial-gradient(closest-side,transparent 55%,rgb(0 0 0/.45) 100%)}
 .gz-dark{--_gz-flash:rgb(255 255 255/.7)}
 .gz-light{--_gz-flash:rgb(30 60 90/.45)}
 @media (prefers-reduced-motion:reduce){.gz-canvas{transition-duration:.1s}}

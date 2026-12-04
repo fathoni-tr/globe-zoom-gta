@@ -88,7 +88,10 @@ export interface GlobeZoomSwitchOptions {
    * loading. Default 2500; 0 never waits.
    */
   maxWaitMs?: number
-  /** Desaturation, tint, motion blur and a flash on every jump. Default `true`. */
+  /**
+   * GTA-style look while switching: teal → cream split-tone grade, heavy vignette, blurred
+   * edges, film grain, motion blur and a flash on every jump. Default `true`.
+   */
   effects?: boolean
   /** Synthesized whoosh / landing sounds (WebAudio, after a user gesture). Default `false`. */
   sound?: boolean
