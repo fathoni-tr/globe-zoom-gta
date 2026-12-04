@@ -420,12 +420,18 @@ function liveBus(): Bus | null {
  * let an AudioContext start there, so a context first created later (in an animation frame)
  * stays suspended and silent. Also plays one silent sample, which older iOS needs.
  */
+let prevSession: string | null = null
+const audioSession = () => (navigator as unknown as { audioSession?: { type: string } }).audioSession
+
 export function unlockAudio(): void {
   try {
     // iOS mutes Web Audio while the ring / silent switch is on, unless the page asks for a
     // "playback" audio session like video does (Safari 16.4+).
-    const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession
-    if (session && session.type !== 'playback') session.type = 'playback'
+    const session = audioSession()
+    if (session && session.type !== 'playback') {
+      prevSession ??= session.type
+      session.type = 'playback'
+    }
     const bus = liveBus()
     if (!bus) return
     const ac = bus.ac as AudioContext
@@ -437,6 +443,17 @@ export function unlockAudio(): void {
   } catch {
     // Audio unavailable: stay silent.
   }
+}
+
+/** Give the page its audio session back (sound off / widget destroyed), so iOS honors the silent switch again. */
+export function releaseAudio(): void {
+  try {
+    const session = audioSession()
+    if (session && prevSession !== null) session.type = prevSession
+  } catch {
+    // Audio unavailable.
+  }
+  prevSession = null
 }
 
 function play(fn: (bus: Bus, t: number) => void, delayMs = 0) {

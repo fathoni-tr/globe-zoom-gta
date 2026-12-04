@@ -15,7 +15,7 @@ import {
 import { fibonacciCap } from './land'
 import { createLens, type Lens, type LensMarker } from './lens'
 import { createSwitchFx, type SwitchFx } from './grade'
-import { sfxDrone, sfxJump, sfxLand, sfxPan, unlockAudio, type SfxDrone } from './sfx'
+import { releaseAudio, sfxDrone, sfxJump, sfxLand, sfxPan, unlockAudio, type SfxDrone } from './sfx'
 import { injectStyles } from './styles'
 import { angleBetween, planSwitch, samplePlan, segmentAt, type Cam, type SwitchPlan } from './switch'
 import type { GlobeView, GlobeZoom, GlobeZoomMarker, GlobeZoomOptions } from './types'
@@ -887,6 +887,7 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     o = resolve(raw)
     // Sound just turned on (usually from a click on a toggle, still within its activation).
     if (switchMode && o.switchOpts.sound && !prev.switchOpts.sound) unlockAudio()
+    if (switchMode && !o.switchOpts.sound && prev.switchOpts.sound) releaseAudio()
     // Wrappers pass fresh arrays on every update: keep the previous ones when equal.
     if (!sameMarkers(prev.markers, o.markers)) o.markers = [...o.markers]
     else o.markers = prev.markers
@@ -947,6 +948,8 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     ro.disconnect()
     document.removeEventListener('visibilitychange', onVisibility)
     for (const g of gestures) document.removeEventListener(g, onGesture, { capture: true })
+    // shortcut: restores even while another sound-on widget is mounted (it re-unlocks on the next gesture), refcount if that ever bites.
+    if (switchMode && o.switchOpts.sound) releaseAudio()
     lens?.destroy()
     lens = null
     globe?.destroy()

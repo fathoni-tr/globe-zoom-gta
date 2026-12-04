@@ -44,7 +44,8 @@ const CSS = `
 @media (prefers-reduced-motion:reduce){.gz-canvas{transition-duration:.1s}}
 `
 
-const ID = 'globe-zoom-style'
+// Not 'globe-zoom-style': that is the core package's id, and its CSS lacks the switch rules.
+const ID = 'globe-zoom-gta-style'
 
 export function injectStyles(): void {
   if (typeof document === 'undefined' || document.getElementById(ID)) return
