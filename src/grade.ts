@@ -172,20 +172,20 @@ export function createSwitchFx(): SwitchFx {
     animate = true,
   ): string {
     const quiet = amount < 0.004 && flash < 0.004 && blurPx < 0.04
-    grade(quiet ? 0 : amount, tint, tintMix)
-    split(quiet ? 0 : 13 * flash)
-    set('edges', edges, quiet ? 0 : amount)
-    set('grain', grainEl, quiet ? 0 : 0.28 * amount)
-    set('vignette', vignette, quiet ? 0 : amount)
-    set('flash', flashEl, quiet ? 0 : 0.3 * flash)
-    if (animate && !quiet && amount > 0.01) {
-      // Live grain: jump the noise texture around every frame.
-      grainEl.style.backgroundPosition = `${(Math.random() * 128) | 0}px ${(Math.random() * 128) | 0}px`
-    }
+    // Kept light on purpose: the map has to stay readable. Half-strength grade, a hint of the
+    // destination color, no grain, a faint vignette only at the very rim (a strong one turns
+    // the visible part of a large, partly off-screen globe black).
+    grade(quiet ? 0 : 0.45 * amount, tint, 0.5 * tintMix)
+    split(quiet ? 0 : 10 * flash)
+    set('edges', edges, quiet ? 0 : 0.5 * amount)
+    set('grain', grainEl, 0)
+    set('vignette', vignette, quiet ? 0 : 0.35 * amount)
+    set('flash', flashEl, quiet ? 0 : 0.25 * flash)
+    void animate
     if (quiet) return ''
-    const bright = 1 + 0.3 * flash
-    const blur = blurPx + 2.2 * flash
-    return `url(#${id}) brightness(${bright.toFixed(3)}) contrast(${(1 + 0.15 * amount).toFixed(3)}) blur(${blur.toFixed(2)}px)`
+    const bright = 1 + 0.2 * flash
+    const blur = blurPx + 1.8 * flash
+    return `url(#${id}) brightness(${bright.toFixed(3)}) contrast(${(1 + 0.06 * amount).toFixed(3)}) blur(${blur.toFixed(2)}px)`
   }
 
   return { el, update }
