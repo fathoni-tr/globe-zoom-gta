@@ -16,7 +16,7 @@ import { fibonacciCap } from './land'
 import { createLens, type Lens, type LensMarker } from './lens'
 import { thump, whoosh } from './sfx'
 import { injectStyles } from './styles'
-import { angleBetween, planSwitch, samplePlan, type Cam, type SwitchPlan } from './switch'
+import { angleBetween, planSwitch, samplePlan, segmentAt, type Cam, type SwitchPlan } from './switch'
 import type { GlobeView, GlobeZoom, GlobeZoomMarker, GlobeZoomOptions } from './types'
 
 export type * from './types'
@@ -72,8 +72,9 @@ function resolve(o: GlobeZoomOptions) {
     transition: o.transition ?? 'smooth',
     switchOpts: {
       steps: Math.max(1, Math.round(sw.steps ?? 3)),
-      stepMs: Math.max(120, sw.stepMs ?? 480),
-      holdMs: Math.max(0, sw.holdMs ?? 280),
+      stepMs: Math.max(120, sw.stepMs ?? 450),
+      holdMs: Math.max(0, sw.holdMs ?? 550),
+      maxWaitMs: Math.max(0, sw.maxWaitMs ?? 2500),
       effects: sw.effects ?? true,
       sound: sw.sound ?? false,
       volume: Math.min(1, Math.max(0, sw.volume ?? 0.5)),
@@ -337,6 +338,12 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     /** Destination (`null` = back to the globe). */
     toId: string | null
     thumped: boolean
+    /** Per segment: tiles of the view it ends on are downloaded (`undefined` = nothing to wait for). */
+    fetched: (boolean | undefined)[]
+    /** Highest segment allowed to start (the hang before it is over). */
+    passed: number
+    /** Time spent waiting at the current hang (ms). */
+    waited: number
   }
   let sw: Running | null = null
   /** Destination of the last switch. */
@@ -394,9 +401,52 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
         holdMs: reduced ? s.holdMs * 0.5 : s.holdMs,
       },
     )
-    sw = { plan, t0: t, index: -1, fromId: lensId, toId: target?.id ?? null, thumped: false }
+    const running: Running = {
+      plan,
+      t0: t,
+      index: -1,
+      fromId: lensId,
+      toId: target?.id ?? null,
+      thumped: false,
+      fetched: [],
+      passed: 0,
+      waited: 0,
+    }
+    // Start downloading the street-map tiles of every hang (and the landing) right away: the
+    // rise and the pan give them time, so each hang shows a finished map.
+    if (lens?.ready()) {
+      plan.segs.forEach((seg, i) => {
+        if (seg.kind === 'pan' || Math.exp(seg.to.ls) < o.focusScale) return
+        running.fetched[i] = false
+        const view = {
+          lat: seg.to.lat,
+          lon: seg.to.lon,
+          zoom: mapZoomForScale(seg.to.lat, Math.exp(seg.to.ls), size),
+        }
+        void lens!.prefetch([view]).then(() => {
+          running.fetched[i] = true
+        })
+      })
+    }
+    sw = running
     swTarget = target?.id ?? null
     applyRoot()
+  }
+
+  /**
+   * May segment `i` start? Like GTA streaming the world in during a switch, the camera keeps
+   * hanging until the map it will show is ready: the current view fully drawn and the next
+   * view's tiles downloaded.
+   */
+  function gateOpen(running: Running, i: number): boolean {
+    if (!lens?.ready()) return true
+    if (running.fetched[i] === false) return false
+    if (zoom >= o.focusScale && !lens.tilesLoaded()) return false
+    // Last drop: only once the landing view is fully drawn (standby map), so it never lands on
+    // an empty street map.
+    const seg = running.plan.segs[i]
+    if (seg?.last && seg.kind === 'drop' && !lens.landingLoaded()) return false
+    return true
   }
 
   function onSegment(running: Running) {
@@ -418,7 +468,20 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     const prev = centerOf(phi, theta)
     if (id !== swTarget || (!sw && Math.abs(endLs - lz) > 0.3)) startSwitch(t, target, endLs)
     if (sw) {
-      const local = t - sw.t0
+      let local = t - sw.t0
+      const next = segmentAt(sw.plan, local)
+      if (next > sw.passed) {
+        if (gateOpen(sw, next) || sw.waited >= o.switchOpts.maxWaitMs) {
+          sw.passed = next
+          sw.waited = 0
+        } else {
+          // Freeze the clock at the end of the hang.
+          const stop = sw.plan.segs[next].t0 - 0.5
+          sw.t0 += local - stop
+          sw.waited += Math.min(local - stop, 100)
+          local = stop
+        }
+      }
       const sample = samplePlan(sw.plan, local)
       if (sample.index !== sw.index && !sample.done) {
         sw.index = sample.index
@@ -501,8 +564,15 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       const dest = sw?.toId ? o.markers.find((m) => m.id === sw!.toId) : target
       if (dest) view = { lat: dest.lat, lon: dest.lon, zoom: mapZoomForScale(dest.lat, o.focusScale, size) }
     }
+    // Landing of the running switch (or the current view once parked), drawn ahead by the
+    // standby map.
+    let landing: { lat: number; lon: number; zoom: number } | null = null
+    const end = sw ? (sw.toId ? sw.plan.end : null) : target ? { lat: c.lat, lon: c.lon, ls: Math.log(zoom) } : null
+    if (end && Math.exp(end.ls) >= o.focusScale) {
+      landing = { lat: end.lat, lon: end.lon, zoom: mapZoomForScale(end.lat, Math.exp(end.ls), size) }
+    }
     lensId = visible ? id : null
-    lens.drive({ id, visible, arrived: visible && !sw && !!target, view })
+    lens.drive({ id, visible, arrived: visible && !sw && !!target, view, landing })
   }
 
   // ---- Setup -------------------------------------------------------------------------------

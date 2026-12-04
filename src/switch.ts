@@ -40,16 +40,19 @@ export interface SwitchPlan {
 }
 
 export interface SwitchTiming {
-  /** Maximum number of jumps up / down. */
+  /** Jumps per leg (up / down). */
   steps: number
   stepMs: number
   holdMs: number
 }
 
-/** ln-scale distance of one jump (≈ 4 map zoom levels). */
-const STEP_LN = 2.9
-/** Always drop at least this much onto a target, so even a short switch reads as a jump. */
-const MIN_DROP_LN = 1.6
+/** A leg shorter than this (ln scale) is a single jump, e.g. when a switch is interrupted. */
+const FULL_LEG_LN = 2
+/**
+ * Always climb at least this high above the destination (ln scale, ≈ 6.5 map zoom levels), so
+ * even a hop across town goes up and down in full, separate jumps.
+ */
+const MIN_DROP_LN = 4.5
 
 // ---- Easing ----------------------------------------------------------------------------------
 
@@ -77,15 +80,15 @@ function bezier(x1: number, y1: number, x2: number, y2: number) {
   }
 }
 
-/** A jump: quick wind-up, rush, long glide into the hang. */
-const jump = bezier(0.55, 0, 0.1, 1)
+/** A jump: short wind-up, rush, then brakes hard into the hang. */
+const jump = bezier(0.5, 0, 0.08, 1)
 /** Final landing: same rush with a slight overshoot that settles back. */
 const land = bezier(0.5, 0, 0.18, 1.1)
 const easeInOut = (k: number) => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2)
 const easeOutQuad = (k: number) => 1 - (1 - k) ** 2
 
 /** Share of a step that keeps drifting through the hang, so the camera never freezes. */
-const DRIFT = 0.06
+const DRIFT = 0.03
 
 function stepProgress(seg: Seg, t: number): number {
   if (seg.last) return land(Math.min(1, t / seg.move))
@@ -147,7 +150,7 @@ export function planSwitch(
       cam = { ...target }
       return
     }
-    const n = Math.max(1, Math.min(timing.steps, Math.ceil(Math.abs(delta) / STEP_LN - 0.15)))
+    const n = Math.abs(delta) < FULL_LEG_LN ? 1 : Math.max(1, timing.steps)
     for (let i = 1; i <= n; i++) {
       const next: Cam = { lat: target.lat, lon: target.lon, ls: i === n ? target.ls : cam.ls + delta / n }
       const isLast = last && i === n
@@ -187,7 +190,7 @@ export function planSwitch(
       kind: 'pan',
       t0: t,
       move,
-      hold: Math.round(timing.holdMs * 0.5),
+      hold: timing.holdMs,
       from: cam,
       to: { lat: to.lat, lon: to.lon, ls: topLs },
       last: false,
@@ -200,6 +203,13 @@ export function planSwitch(
 
   legs({ lat: to.lat, lon: to.lon, ls: endLs }, true)
   return { segs, total: t, arriveAt, end: cam }
+}
+
+/** Index of the segment running at `t` ms (the last one that has started). */
+export function segmentAt(plan: SwitchPlan, t: number): number {
+  let i = plan.segs.length - 1
+  while (i > 0 && plan.segs[i].t0 > t) i--
+  return i
 }
 
 export interface SwitchSample {
@@ -216,8 +226,7 @@ export function samplePlan(plan: SwitchPlan, t: number): SwitchSample {
   if (segs.length === 0 || t >= plan.total) {
     return { cam: { ...plan.end }, index: -1, kind: null, done: true }
   }
-  let i = segs.length - 1
-  while (i > 0 && segs[i].t0 > t) i--
+  const i = segmentAt(plan, t)
   const seg = segs[i]
   const local = t - seg.t0
   if (seg.kind === 'pan') {

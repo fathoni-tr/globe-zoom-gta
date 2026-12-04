@@ -151,14 +151,21 @@ globe.update({ focusId: null })  // jump back up to the spinning globe
 ```
 
 The camera is one value (center + scale) that drives the globe and, once close enough, the
-street map, so a switch can start anywhere, even in the middle of another switch. Short hops use
-fewer jumps and pan lower. A switch is a deliberate move: drive `focusId` from clicks rather than
-hover. With `prefers-reduced-motion` it uses a single jump and no blur or flash.
+street map, so a switch can start anywhere, even in the middle of another switch. Every switch
+goes up in 3 separate jumps, hangs, pans, hangs, and comes down in 3 jumps; short hops pan lower.
+A switch is a deliberate move: drive `focusId` from clicks rather than hover. With
+`prefers-reduced-motion` it uses a single jump each way and no blur or flash.
+
+The street map never shows up half-loaded: when a switch starts, the tiles of every hang and of
+the landing are downloaded ahead (while the camera rises and pans), and each hang lasts until the
+map it shows is drawn and the next view is downloaded (at most `maxWaitMs` longer), the way GTA
+streams the world in during a switch.
 
 | Option | Default | |
 | --- | --- | --- |
-| `steps` | `3` | Maximum jumps up / down per switch. |
-| `stepMs` / `holdMs` | `480` / `280` | Duration of one jump / hang between jumps. |
+| `steps` | `3` | Jumps up and jumps down per switch. |
+| `stepMs` / `holdMs` | `450` / `550` | Duration of one jump / hang between jumps (and before / after the pan). |
+| `maxWaitMs` | `2500` | Longest extra hang while the map is still loading; `0` never waits. |
 | `effects` | `true` | Desaturation, tint, vignette, motion blur and a flash on every jump. Tint color: `--gz-switch-tint`. |
 | `sound` | `false` | Synthesized whoosh / landing thump (WebAudio, plays after a user gesture). |
 | `volume` | `0.5` | Sound volume, 0..1. |

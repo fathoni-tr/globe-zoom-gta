@@ -77,12 +77,17 @@ export interface GlobeZoomMapOptions {
 export type GlobeZoomTransition = 'smooth' | 'switch'
 
 export interface GlobeZoomSwitchOptions {
-  /** Maximum jumps up / down per switch (short hops use fewer). Default 3. */
+  /** Jumps up and jumps down per switch. Default 3. */
   steps?: number
-  /** Duration of one jump (ms). Default 480. */
+  /** Duration of one jump (ms). Default 450. */
   stepMs?: number
-  /** Hang between jumps (ms). Default 280. */
+  /** Hang between jumps, and before / after the pan (ms). Default 550. */
   holdMs?: number
+  /**
+   * Longest extra time (ms) a hang may last while the street map of the next view is still
+   * loading. Default 2500; 0 never waits.
+   */
+  maxWaitMs?: number
   /** Desaturation, tint, motion blur and a flash on every jump. Default `true`. */
   effects?: boolean
   /** Synthesized whoosh / landing sounds (WebAudio, after a user gesture). Default `false`. */

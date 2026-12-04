@@ -21,8 +21,8 @@ const CSS = `
 .gz-sub{color:var(--_gz-l2)}
 .gz-lens{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .25s ease-out}
 .gz-lens.gz-shown{opacity:1}
-.gz-lens-map{width:100%;height:100%}
-.gz-lens .maplibregl-map{overflow:hidden;position:relative}
+.gz-lens-map,.gz-lens .maplibregl-map{position:absolute;inset:0;overflow:hidden}
+.gz-lens .gz-standby{opacity:0}
 .gz-lens .maplibregl-canvas{position:absolute;left:0;top:0}
 .gz-lens .gz-tip{top:50%;bottom:auto;margin:0;transform:translate(-50%,calc(-100% - 14px))}
 .gz-attrib{position:absolute;bottom:22%;left:50%;transform:translateX(-50%);margin:0;font-size:10px;color:var(--_gz-l2);white-space:nowrap}
