@@ -79,8 +79,13 @@ export type GlobeZoomTransition = 'smooth' | 'switch'
 export interface GlobeZoomSwitchOptions {
   /** Jumps up and jumps down per switch. Default 3. */
   steps?: number
-  /** One jump (ms): short, so it reads as a cut. Default 170. */
+  /** One jump (ms), eased in and out. Default 520. */
   stepMs?: number
+  /**
+   * Hand-held camera wiggle: a slow sway that keeps going through the pauses, plus a jolt on
+   * every jump. 1 = default strength, 0 = off. Gentler (70 %, no jolts) with reduced motion.
+   */
+  shake?: number
   /** Still pause after each jump up, and after the pan (ms). Default 850. */
   holdMs?: number
   /** Long still pause at the top, after the last jump up and before the pan (ms). Default 1200. */

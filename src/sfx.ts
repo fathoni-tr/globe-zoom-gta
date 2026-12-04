@@ -268,8 +268,8 @@ function riser(bus: Bus, t: number, dur: number, level: number) {
 // ---- Voices ------------------------------------------------------------------------------------
 
 /** One zoom step: "dumm" + whoosh up (rising camera) or down (dropping camera). */
-function jumpVoice(bus: Bus, t: number, up: boolean, dur: number, vol: number, withBoom: boolean) {
-  whoosh(bus, t, Math.max(0.35, dur), up ? [300, 2600] : [2600, 260], 0.32 * vol)
+function jumpVoice(bus: Bus, t: number, up: boolean, dur: number, vol: number, withBoom: boolean, withWhoosh = true) {
+  if (withWhoosh) whoosh(bus, t, Math.max(0.35, dur), up ? [300, 2600] : [2600, 260], 0.32 * vol)
   if (withBoom) {
     boom(bus, t, {
       from: up ? 95 : 120,
@@ -302,7 +302,7 @@ function landVoice(bus: Bus, t: number, vol: number) {
 
 let live: Bus | null = null
 
-function play(fn: (bus: Bus, t: number) => void) {
+function play(fn: (bus: Bus, t: number) => void, delayMs = 0) {
   if (typeof AudioContext === 'undefined') return
   try {
     if (!live) {
@@ -311,7 +311,7 @@ function play(fn: (bus: Bus, t: number) => void) {
     }
     const bus = live
     const ac = bus.ac as AudioContext
-    const go = () => fn(bus, ac.currentTime + 0.01)
+    const go = () => fn(bus, ac.currentTime + 0.01 + Math.max(0, delayMs) / 1000)
     if (ac.state === 'running') go()
     else
       ac.resume()
@@ -322,9 +322,16 @@ function play(fn: (bus: Bus, t: number) => void) {
   }
 }
 
-/** A zoom step. `withBoom: false` keeps only the whoosh (the landing brings its own hit). */
-export function sfxJump(up: boolean, ms: number, volume = 0.5, withBoom = true): void {
-  play((bus, t) => jumpVoice(bus, t, up, Math.max(0.2, ms / 1000), volume, withBoom))
+/**
+ * A zoom step. `withBoom: false` keeps only the whoosh. `delayMs` places the hit later (at the
+ * fastest point of an eased jump); the whoosh starts a little earlier to lead into it.
+ */
+export function sfxJump(up: boolean, ms: number, volume = 0.5, withBoom = true, delayMs = 0): void {
+  const lead = Math.min(delayMs, 180)
+  play((bus, t) => {
+    whoosh(bus, t, Math.max(0.35, ms / 1000), up ? [300, 2600] : [2600, 260], 0.32 * volume)
+    if (withBoom) jumpVoice(bus, t + lead / 1000, up, Math.max(0.2, ms / 1000), volume, true, false)
+  }, delayMs - lead)
 }
 
 /** The pan to the new place. */
@@ -332,9 +339,9 @@ export function sfxPan(ms: number, volume = 0.5): void {
   play((bus, t) => panVoice(bus, t, Math.max(0.4, ms / 1000), volume))
 }
 
-/** The last cut down: biggest hit + riser. */
-export function sfxLand(volume = 0.5): void {
-  play((bus, t) => landVoice(bus, t, volume))
+/** The last drop: biggest hit + riser (`delayMs`: at the swoop's fastest point). */
+export function sfxLand(volume = 0.5, delayMs = 0): void {
+  play((bus, t) => landVoice(bus, t, volume), delayMs)
 }
 
 /** Start the altitude drone; call the returned function to fade it out. */
@@ -359,13 +366,15 @@ export type SfxPreview = 'jump-up' | 'jump-down' | 'pan' | 'land' | 'switch'
  * timings) into an AudioBuffer with an OfflineAudioContext.
  */
 export function renderSfx(kind: SfxPreview, volume = 0.5, sampleRate = 44100): Promise<AudioBuffer> {
-  const seconds = kind === 'switch' ? 10 : 3
+  const seconds = kind === 'switch' ? 14 : 3
   const ac = new OfflineAudioContext(2, Math.floor(sampleRate * seconds), sampleRate)
   const bus = createBus(ac, ac.destination)
-  // Default timings (see GlobeZoomSwitchOptions).
-  const step = 0.17
-  const hold = 0.48
-  const dropHold = 1.1
+  // Default timings (see GlobeZoomSwitchOptions); hits at each jump's fastest point.
+  const step = 0.52
+  const hit = step * 0.42
+  const hold = 0.85
+  const topHold = 1.2
+  const dropHold = 1.6
   const t0 = 0.05
   if (kind === 'jump-up') jumpVoice(bus, t0, true, step, volume, true)
   if (kind === 'jump-down') jumpVoice(bus, t0, false, step, volume, true)
@@ -375,17 +384,19 @@ export function renderSfx(kind: SfxPreview, volume = 0.5, sampleRate = 44100): P
     let t = t0
     const fade = droneVoice(bus, t, volume)
     for (let i = 0; i < 3; i++) {
-      jumpVoice(bus, t, true, step, volume, true)
-      t += step + hold
+      whoosh(bus, t + hit - 0.18, Math.max(0.35, step), [300, 2600], 0.32 * volume)
+      jumpVoice(bus, t + hit, true, step, volume, true, false)
+      t += step + (i === 2 ? topHold : hold)
     }
     panVoice(bus, t, 1.4, volume)
     t += 1.4 + hold
     fade(t)
     for (let i = 0; i < 2; i++) {
-      jumpVoice(bus, t, false, step, volume, true)
+      whoosh(bus, t + hit - 0.18, Math.max(0.35, step), [2600, 260], 0.32 * volume)
+      jumpVoice(bus, t + hit, false, step, volume, true, false)
       t += step + dropHold
     }
-    landVoice(bus, t, volume)
+    landVoice(bus, t + 0.85 * 0.25, volume)
   }
   return ac.startRendering()
 }

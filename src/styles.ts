@@ -31,6 +31,8 @@ const CSS = `
 .gz-attrib a:hover{text-decoration:underline}
 .gz-switch .gz-lens{transition-duration:.18s}
 .gz-switching .gz-lens .gz-attrib{opacity:0}
+.gz-switching .gz-marker{visibility:hidden!important}
+.gz-switch .gz-canvas,.gz-switch .gz-lens{will-change:transform}
 .gz-fx{position:absolute;inset:0;pointer-events:none}
 .gz-fx>div{position:absolute;inset:0;opacity:0;will-change:opacity}
 .gz-fx-svg{position:absolute;width:0;height:0;overflow:hidden}

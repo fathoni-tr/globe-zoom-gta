@@ -92,8 +92,8 @@ function bezier(x1: number, y1: number, x2: number, y2: number) {
   }
 }
 
-/** A jump: almost a cut — it gets there at once and only brakes at the very end. */
-const jump = bezier(0.2, 0, 0, 1)
+/** A jump: eases in, rushes through the middle, eases out into the pause. */
+const jump = bezier(0.65, 0, 0.3, 1)
 /** Final swoop: a smooth glide down that settles with a hint of overshoot. */
 const land = bezier(0.32, 0, 0.12, 1.04)
 const easeInOut = (k: number) => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2)
