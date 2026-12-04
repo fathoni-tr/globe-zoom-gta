@@ -1,6 +1,7 @@
 <script lang="ts">
   import { GlobeZoom, MAP_SAMPLES_MAX } from 'globe-zoom-gta/svelte'
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
+  import InstallBar from './InstallBar.svelte'
   import { places } from './places'
 
   /** Smooth globe → street map zoom (the original library) lives on its own site. */
@@ -37,7 +38,7 @@
         <p class="lead">
           A dotted WebGL globe and a street map, linked by a GTA-style character switch.
         </p>
-        <pre><code>pnpm add globe-zoom-gta</code></pre>
+        <InstallBar command="pnpm add globe-zoom-gta" repo="fathoni-tr/globe-zoom-gta" />
       </header>
 
       <div class="controls">
@@ -122,15 +123,6 @@
   .lead {
     color: var(--label-2);
     max-width: 34ch;
-  }
-  pre {
-    display: inline-block;
-    margin: 0.5rem 0 2rem;
-    padding: 0.5rem 0.75rem;
-    border: 1px solid var(--separator);
-    border-radius: 0.5rem;
-    background: var(--surface);
-    font-size: 0.875rem;
   }
   .controls {
     display: flex;
