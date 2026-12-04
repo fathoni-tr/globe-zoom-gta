@@ -15,7 +15,7 @@ import {
 import { fibonacciCap } from './land'
 import { createLens, type Lens, type LensMarker } from './lens'
 import { createSwitchFx, type SwitchFx } from './grade'
-import { sfxDrone, sfxJump, sfxLand, sfxPan } from './sfx'
+import { sfxDrone, sfxJump, sfxLand, sfxPan, unlockAudio } from './sfx'
 import { injectStyles } from './styles'
 import { angleBetween, planSwitch, samplePlan, segmentAt, type Cam, type SwitchPlan } from './switch'
 import type { GlobeView, GlobeZoom, GlobeZoomMarker, GlobeZoomOptions } from './types'
@@ -857,6 +857,15 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
   root.addEventListener('pointerenter', onPointerEnter)
   root.addEventListener('pointerleave', onPointerLeave)
 
+  // Sound: browsers (Safari / iOS strictly) only start audio inside a user gesture, but the
+  // switch sounds play later, from animation frames. Unlock on any gesture on the page while
+  // sound is on (the click that picks a place, in a list outside the globe, counts too).
+  function onGesture() {
+    if (switchMode && o.switchOpts.sound) unlockAudio()
+  }
+  const gestures = ['pointerdown', 'touchend', 'keydown'] as const
+  if (switchMode) for (const g of gestures) document.addEventListener(g, onGesture, { capture: true, passive: true })
+
   // ---- Public API --------------------------------------------------------------------------
   function view(): GlobeView {
     return { ...centerOf(phi, theta), scale: zoom, speed: zoomVel, switching: !!sw }
@@ -866,6 +875,8 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     const prev = o
     raw = { ...raw, ...next }
     o = resolve(raw)
+    // Sound just turned on (usually from a click on a toggle, still within its activation).
+    if (switchMode && o.switchOpts.sound && !prev.switchOpts.sound) unlockAudio()
     // Wrappers pass fresh arrays on every update: keep the previous ones when equal.
     if (!sameMarkers(prev.markers, o.markers)) o.markers = [...o.markers]
     else o.markers = prev.markers
@@ -925,6 +936,7 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     io.disconnect()
     ro.disconnect()
     document.removeEventListener('visibilitychange', onVisibility)
+    for (const g of gestures) document.removeEventListener(g, onGesture, { capture: true })
     lens?.destroy()
     lens = null
     globe?.destroy()
