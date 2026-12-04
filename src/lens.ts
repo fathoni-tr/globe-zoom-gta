@@ -304,14 +304,14 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
         for (let xx = Math.floor(fx - half); xx <= Math.floor(fx + half); xx++) {
           const x = ((xx % n) + n) % n
           const ty = src?.scheme === 'tms' ? n - y - 1 : y
-          urls.push(
-            templates[(x + y) % templates.length]
-              .replace(/{prefix}/g, (x % 16).toString(16) + (y % 16).toString(16))
-              .replace(/{z}/g, String(z))
-              .replace(/{x}/g, String(x))
-              .replace(/{y}/g, String(ty))
-              .replace(/{ratio}/g, ratio > 1 ? '@2x' : ''),
-          )
+          const url = templates[(x + y) % templates.length]
+            .replace(/{prefix}/g, (x % 16).toString(16) + (y % 16).toString(16))
+            .replace(/{z}/g, String(z))
+            .replace(/{x}/g, String(x))
+            .replace(/{y}/g, String(ty))
+            .replace(/{ratio}/g, ratio > 1 ? '@2x' : '')
+          // Unsupported token (e.g. {quadkey}): skip rather than request a broken URL.
+          if (!/\{[a-z-]+\}/i.test(url)) urls.push(url)
         }
       }
     }
