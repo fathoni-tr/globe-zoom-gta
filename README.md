@@ -1,4 +1,5 @@
-[![globe-zoom-gta](card.png)](#quick-start)
+
+https://github.com/user-attachments/assets/a0f71d5a-800d-45dd-8664-d77d6e8bf91f
 
 <p align="center">A dotted WebGL globe and a street map, linked by a<br/>GTA V–style character-switch transition.</p>
 
