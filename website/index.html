@@ -4,10 +4,83 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
-    <title>globe-zoom-gta</title>
+    <meta name="theme-color" content="#0b0f12" />
+
+    <title>globe-zoom-gta: GTA-style map switch for the web</title>
+    <meta
+      name="description"
+      content="A WebGL globe that switches places like GTA V: three zoom jumps up, a pan, three down to the street map. Vanilla TS, Svelte and React."
+    />
+    <meta
+      name="keywords"
+      content="GTA map transition, GTA V character switch, globe zoom, WebGL globe, map transition, MapLibre, cobe, Svelte, React, TypeScript"
+    />
+    <meta name="author" content="fathoni-tr" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <link rel="canonical" href="https://globezoomgta.vercel.app/" />
+
+    <!-- Icons -->
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="globe-zoom-gta" />
+    <meta property="og:url" content="https://globezoomgta.vercel.app/" />
+    <meta property="og:title" content="globe-zoom-gta: GTA-style map switch" />
+    <meta
+      property="og:description"
+      content="From a dotted WebGL globe down to the street map, the way GTA V switches characters: three jumps up, a pan, three jumps down."
+    />
+    <meta property="og:image" content="https://globezoomgta.vercel.app/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="globe-zoom-gta: a green-graded dotted globe over East Asia inside camera corner marks, next to the title"
+    />
+    <meta property="og:locale" content="en_US" />
+
+    <!-- Twitter / X -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="globe-zoom-gta: GTA-style map switch" />
+    <meta
+      name="twitter:description"
+      content="From a dotted WebGL globe down to the street map, the way GTA V switches characters."
+    />
+    <meta name="twitter:image" content="https://globezoomgta.vercel.app/og.png" />
+    <meta
+      name="twitter:image:alt"
+      content="globe-zoom-gta: a green-graded dotted globe over East Asia inside camera corner marks, next to the title"
+    />
+
+    <!-- Structured data -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "globe-zoom-gta",
+        "description": "A dotted WebGL globe and a street map linked by a GTA V-style character-switch transition. Vanilla TypeScript core with Svelte and React wrappers.",
+        "url": "https://globezoomgta.vercel.app/",
+        "codeRepository": "https://github.com/fathoni-tr/globe-zoom-gta",
+        "programmingLanguage": "TypeScript",
+        "license": "https://opensource.org/licenses/MIT",
+        "image": "https://globezoomgta.vercel.app/og.png",
+        "author": { "@type": "Person", "name": "fathoni-tr", "url": "https://github.com/fathoni-tr" }
+      }
+    </script>
   </head>
   <body>
     <div id="app"></div>
+    <noscript>
+      <p>
+        globe-zoom-gta: a dotted WebGL globe that switches between places like GTA V, down to a
+        street map. This demo needs JavaScript and WebGL.
+        <a href="https://github.com/fathoni-tr/globe-zoom-gta">Source on GitHub</a>.
+      </p>
+    </noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
