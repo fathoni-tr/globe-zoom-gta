@@ -1,6 +1,6 @@
 {
   "name": "globe-zoom-gta",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A dotted WebGL globe (cobe) and a street map (MapLibre + OpenStreetMap) linked by a GTA V-style character-switch transition.",
   "type": "module",
   "main": "./dist/index.js",
