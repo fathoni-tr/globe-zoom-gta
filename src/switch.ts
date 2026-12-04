@@ -44,8 +44,10 @@ export interface SwitchTiming {
   steps: number
   /** One jump: a near-cut (ms). */
   stepMs: number
-  /** Hang after each jump up, and before / after the pan (ms). */
+  /** Hang after each jump up, and after the pan (ms). */
   holdMs: number
+  /** Long hang at the top, after the last jump up and before the pan (ms). */
+  topHoldMs: number
   /** Hang after each jump down: longer, the world "streams in" (ms). */
   dropHoldMs: number
   /** Final swoop down onto the place (ms). */
@@ -91,16 +93,18 @@ const jump = bezier(0.2, 0, 0, 1)
 /** Final swoop: a smooth glide down that settles with a hint of overshoot. */
 const land = bezier(0.32, 0, 0.12, 1.04)
 const easeInOut = (k: number) => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2)
-const easeOutQuad = (k: number) => 1 - (1 - k) ** 2
 
-/** Share of a step that keeps drifting through the hang (a slow push), so it never freezes. */
-const DRIFT = 0.05
+/**
+ * Share of a step that drifts through the hang: a barely visible push that starts and ends
+ * softly, so the hang reads as a real pause (still) without looking frozen.
+ */
+const DRIFT = 0.012
 
 function stepProgress(seg: Seg, t: number): number {
   if (seg.last && seg.kind === 'drop') return land(Math.min(1, t / seg.move))
   if (seg.last) return jump(Math.min(1, t / seg.move))
-  const span = seg.move + seg.hold
-  return (1 - DRIFT) * jump(Math.min(1, t / seg.move)) + DRIFT * easeOutQuad(Math.min(1, t / span))
+  const drift = seg.hold > 0 ? easeInOut(Math.min(1, Math.max(0, t - seg.move) / seg.hold)) : 1
+  return (1 - DRIFT) * jump(Math.min(1, t / seg.move)) + DRIFT * drift
 }
 
 // ---- Sphere math -----------------------------------------------------------------------------
@@ -151,7 +155,7 @@ export function planSwitch(
   let t = 0
   let cam = from
 
-  const legs = (target: Cam, last: boolean) => {
+  const legs = (target: Cam, last: boolean, topHold = false) => {
     const delta = target.ls - cam.ls
     if (Math.abs(delta) < 0.05) {
       cam = { ...target }
@@ -167,7 +171,13 @@ export function planSwitch(
         t0: t,
         // Jumps are near-cuts; the very last drop is a smooth swoop onto the place.
         move: isLast && kind === 'drop' ? timing.landMs : timing.stepMs,
-        hold: isLast ? 0 : kind === 'drop' ? timing.dropHoldMs : timing.holdMs,
+        hold: isLast
+          ? 0
+          : kind === 'drop'
+            ? timing.dropHoldMs
+            : topHold && i === n
+              ? timing.topHoldMs
+              : timing.holdMs,
         from: cam,
         to: next,
         last: isLast,
@@ -189,7 +199,8 @@ export function planSwitch(
   const fit = d < Math.PI / 2 ? Math.log(0.6 / (0.8 * Math.max(Math.sin(d), 1e-6))) : baseLs
   const topLs = Math.max(baseLs, Math.min(cam.ls, fit, endLs - MIN_DROP_LN))
 
-  legs({ lat: cam.lat, lon: cam.lon, ls: topLs }, false)
+  // Up, then the long hang at the top before moving over.
+  legs({ lat: cam.lat, lon: cam.lon, ls: topLs }, false, true)
 
   if (d > 1e-5) {
     // On-screen travel (in half-canvas units) sets the pan duration.

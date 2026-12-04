@@ -81,9 +81,11 @@ export interface GlobeZoomSwitchOptions {
   steps?: number
   /** One jump (ms): short, so it reads as a cut. Default 170. */
   stepMs?: number
-  /** Hang after each jump up, and before / after the pan (ms). Default 480. */
+  /** Still pause after each jump up, and after the pan (ms). Default 850. */
   holdMs?: number
-  /** Hang after each jump down, longer: the world "streams in" (ms). Default 1100. */
+  /** Long still pause at the top, after the last jump up and before the pan (ms). Default 1200. */
+  topHoldMs?: number
+  /** Still pause after each jump down, longer: the world "streams in" (ms). Default 1600. */
   dropHoldMs?: number
   /** Final swoop down onto the place (ms). Default 850. */
   landMs?: number

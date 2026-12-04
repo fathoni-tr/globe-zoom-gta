@@ -170,7 +170,9 @@ streams the world in during a switch.
 | --- | --- | --- |
 | `steps` | `3` | Jumps up and jumps down per switch. |
 | `stepMs` | `170` | One jump: short, so it reads as a cut. |
-| `holdMs` / `dropHoldMs` | `480` / `1100` | Hang after each jump up (and before / after the pan) / after each jump down. |
+| `holdMs` | `850` | Still pause after each jump up, and after the pan. |
+| `topHoldMs` | `1200` | Long still pause at the top, after the last jump up and before the pan. |
+| `dropHoldMs` | `1600` | Still pause after each jump down (the world "streams in"). |
 | `landMs` | `850` | Final swoop down onto the place. |
 | `maxWaitMs` | `2500` | Longest extra hang while the map is still loading; `0` never waits. |
 | `effects` | `true` | GTA-style look while switching: pop on every cut (chromatic aberration, brightness, blur), split-tone grade (teal → cream going up, destination marker color coming down), heavy vignette, blurred edges, film grain, motion blur. Fades back to normal after landing. |

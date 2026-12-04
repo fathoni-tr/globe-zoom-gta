@@ -74,8 +74,9 @@ function resolve(o: GlobeZoomOptions) {
     switchOpts: {
       steps: Math.max(1, Math.round(sw.steps ?? 3)),
       stepMs: Math.max(60, sw.stepMs ?? 170),
-      holdMs: Math.max(0, sw.holdMs ?? 480),
-      dropHoldMs: Math.max(0, sw.dropHoldMs ?? 1100),
+      holdMs: Math.max(0, sw.holdMs ?? 850),
+      topHoldMs: Math.max(0, sw.topHoldMs ?? 1200),
+      dropHoldMs: Math.max(0, sw.dropHoldMs ?? 1600),
       landMs: Math.max(200, sw.landMs ?? 850),
       maxWaitMs: Math.max(0, sw.maxWaitMs ?? 2500),
       effects: sw.effects ?? true,
@@ -393,6 +394,7 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
         steps: reduced ? 1 : s.steps,
         stepMs: s.stepMs * (reduced ? 2 : 1),
         holdMs: reduced ? s.holdMs * 0.5 : s.holdMs,
+        topHoldMs: reduced ? s.topHoldMs * 0.5 : s.topHoldMs,
         dropHoldMs: reduced ? s.dropHoldMs * 0.5 : s.dropHoldMs,
         landMs: s.landMs,
       },
@@ -529,7 +531,8 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     const on = o.switchOpts.effects && !reduced
     const want = on && sw ? 1 : 0
     mood += (want - mood) * (1 - Math.exp(-dt * (want ? 9 : 3.5)))
-    flash *= Math.exp(-dt * 6.5)
+    // The pop of a cut is short (~0.2 s) so the hang after it reads as a still pause.
+    flash *= Math.exp(-dt * 11)
     if (!on) flash = 0
     const blur = on ? Math.min(2.6, 0.14 * vz + 0.3 * vp) : 0
     blurPx += (blur - blurPx) * (1 - Math.exp(-dt * 30))
