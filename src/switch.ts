@@ -127,19 +127,29 @@ export function angleBetween(a: { lat: number; lon: number }, b: { lat: number; 
   return Math.acos(Math.min(1, Math.max(-1, dot)))
 }
 
-/** Point at fraction `k` along the great circle from `a` to `b`. */
-function slerp(a: Cam, b: Cam, k: number): { lat: number; lon: number } {
-  const d = angleBetween(a, b)
-  if (d < 1e-6) return { lat: a.lat, lon: a.lon }
-  const p = vec(a.lat, a.lon)
-  const q = vec(b.lat, b.lon)
-  const s = Math.sin(d)
-  const wa = Math.sin((1 - k) * d) / s
-  const wb = Math.sin(k * d) / s
-  const x = wa * p[0] + wb * q[0]
-  const y = wa * p[1] + wb * q[1]
-  const z = wa * p[2] + wb * q[2]
-  return { lat: Math.atan2(z, Math.hypot(x, y)) / RAD, lon: Math.atan2(y, x) / RAD }
+/** Longitude difference `b - a` the short way round, in (-180, 180]. */
+function lonDelta(a: number, b: number): number {
+  const d = ((((b - a + 180) % 360) + 360) % 360) - 180
+  return d === -180 ? 180 : d
+}
+
+/**
+ * Point at fraction `k` of the pan from `a` to `b`, moving latitude and longitude separately
+ * (longitude the short way round). Unlike the great circle, this never goes higher than the
+ * two places: between near-antipodal places (Jakarta → New York) the great circle runs over the
+ * pole, where the globe camera (phi / theta) spins 180° at once. This path sweeps across the
+ * map instead, like the GTA switch camera.
+ */
+function pathPoint(a: Cam, b: Cam, k: number): { lat: number; lon: number } {
+  return { lat: a.lat + (b.lat - a.lat) * k, lon: a.lon + lonDelta(a.lon, b.lon) * k }
+}
+
+/** Angular length of that path (radians), for the pan duration and the mid-pan pull back. */
+export function pathAngle(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const midLat = ((a.lat + b.lat) / 2) * RAD
+  const dLat = (b.lat - a.lat) * RAD
+  const dLon = lonDelta(a.lon, b.lon) * RAD * Math.cos(midLat)
+  return Math.hypot(dLat, dLon)
 }
 
 // ---- Planning --------------------------------------------------------------------------------
@@ -208,8 +218,8 @@ export function planSwitch(
   legs({ lat: cam.lat, lon: cam.lon, ls: topLs }, false, true)
 
   if (d > 1e-5) {
-    // On-screen travel (in half-canvas units) sets the pan duration.
-    const travel = 0.8 * Math.exp(topLs) * Math.min(d, Math.PI)
+    // On-screen travel (in half-canvas units) along the pan path sets its duration.
+    const travel = 0.8 * Math.exp(topLs) * Math.min(pathAngle(cam, to), Math.PI)
     const move = Math.min(2000, Math.max(650, 520 + 480 * travel))
     const seg: Seg = {
       kind: 'pan',
@@ -257,9 +267,9 @@ export function samplePlan(plan: SwitchPlan, t: number): SwitchSample {
   const local = t - seg.t0
   if (seg.kind === 'pan') {
     const k = easeInOut(Math.min(1, local / seg.move))
-    const c = slerp(seg.from, seg.to, k)
+    const c = pathPoint(seg.from, seg.to, k)
     // Pull back a little mid-pan on long hops, like a camera gaining altitude.
-    const dip = 0.18 * Math.min(1, angleBetween(seg.from, seg.to)) * Math.sin(Math.PI * k)
+    const dip = 0.18 * Math.min(1, pathAngle(seg.from, seg.to)) * Math.sin(Math.PI * k)
     return { cam: { ...c, ls: seg.from.ls - dip }, index: i, kind: 'pan', done: false }
   }
   const k = stepProgress(seg, local)
