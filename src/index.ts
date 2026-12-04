@@ -15,7 +15,7 @@ import {
 import { fibonacciCap } from './land'
 import { createLens, type Lens, type LensMarker } from './lens'
 import { createSwitchFx, type SwitchFx } from './grade'
-import { sfxDrone, sfxJump, sfxLand, sfxPan, unlockAudio } from './sfx'
+import { sfxDrone, sfxJump, sfxLand, sfxPan, unlockAudio, type SfxDrone } from './sfx'
 import { injectStyles } from './styles'
 import { angleBetween, planSwitch, samplePlan, segmentAt, type Cam, type SwitchPlan } from './switch'
 import type { GlobeView, GlobeZoom, GlobeZoomMarker, GlobeZoomOptions } from './types'
@@ -342,8 +342,6 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     fromId: string | null
     /** Destination (`null` = back to the globe). */
     toId: string | null
-    /** Stops the low drone that plays while the camera is up high. */
-    drone: (() => void) | null
     /** Per segment: tiles of the view it ends on are downloaded (`undefined` = nothing to wait for). */
     fetched: (boolean | undefined)[]
     /** Highest segment allowed to start (the hang before it is over). */
@@ -448,14 +446,12 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
         landMs: s.landMs,
       },
     )
-    sw?.drone?.()
     const running: Running = {
       plan,
       t0: t,
       index: -1,
       fromId: lensId,
       toId: target?.id ?? null,
-      drone: null,
       fetched: [],
       passed: 0,
       waited: 0,
@@ -507,12 +503,7 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     const peak = seg.kind === 'pan' ? 0 : seg.move * (seg.last && seg.kind === 'drop' ? 0.25 : 0.42)
     if (seg.kind !== 'pan') running.popAt = seg.t0 + peak
     if (!s.sound) return
-    // A low drone holds while the camera is up (rise, hang, pan) and fades once it drops.
-    if ((seg.kind === 'rise' || seg.kind === 'pan') && !running.drone) running.drone = sfxDrone(s.volume)
-    if (seg.kind === 'drop' && running.drone) {
-      running.drone()
-      running.drone = null
-    }
+    // (The ambient drone under the whole switch is handled by `syncAmbient`.)
     if (seg.kind === 'pan') sfxPan(seg.move, s.volume)
     // Last drop: the biggest hit, with a rising "wooP" into the swoop.
     else if (seg.kind === 'drop' && seg.last) sfxLand(s.volume, peak)
@@ -561,7 +552,6 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       setCam(sample.cam)
       dirty = true
       if (sample.done) {
-        sw.drone?.()
         sw = null
         applyRoot()
       } else {
@@ -582,6 +572,21 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     applyFx(dt, vz, vp, tinting)
     applyShake(dt)
     driveLens(t, target)
+    // Ambient: during every switch (zoom out, pan, zoom in) and while parked on a place; silent
+    // once the camera is back on the globe.
+    syncAmbient(o.switchOpts.sound && (!!sw || !!target))
+  }
+
+  /** The ambient drone (null = silent). */
+  let ambient: SfxDrone | null = null
+  function syncAmbient(on: boolean) {
+    if (!on) {
+      ambient?.stop()
+      ambient = null
+      return
+    }
+    if (ambient) ambient.setVolume(o.switchOpts.volume)
+    else ambient = sfxDrone(o.switchOpts.volume)
   }
 
   function applyFx(dt: number, vz: number, vp: number, tinting: boolean) {
@@ -811,12 +816,17 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
   const io = new IntersectionObserver(([e]) => {
     onScreen = e.isIntersecting
     if (onScreen && !document.hidden) run()
-    else cancelAnimationFrame(raf)
+    else pause()
   })
   io.observe(root)
   function onVisibility() {
-    if (document.hidden || !onScreen) cancelAnimationFrame(raf)
+    if (document.hidden || !onScreen) pause()
     else run()
+  }
+  function pause() {
+    cancelAnimationFrame(raf)
+    // No ambient while nobody sees the globe; the next frame brings it back.
+    syncAmbient(false)
   }
   document.addEventListener('visibilitychange', onVisibility)
   run()
@@ -931,7 +941,7 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
   }
 
   function destroy() {
-    sw?.drone?.()
+    syncAmbient(false)
     cancelAnimationFrame(raf)
     io.disconnect()
     ro.disconnect()
