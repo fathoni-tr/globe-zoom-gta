@@ -1,0 +1,73 @@
+{
+  "name": "globe-zoom-gta",
+  "version": "0.1.0",
+  "description": "A dotted WebGL globe (cobe) and a street map (MapLibre + OpenStreetMap) linked by a GTA V-style character-switch transition.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./svelte": {
+      "types": "./dist/svelte/index.d.ts",
+      "svelte": "./dist/svelte/index.js",
+      "default": "./dist/svelte/index.js"
+    },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "default": "./dist/react/index.js"
+    }
+  },
+  "files": [
+    "dist/**",
+    "NOTICE.md"
+  ],
+  "sideEffects": false,
+  "repository": "fathoni-tr/globe-zoom-gta",
+  "license": "MIT",
+  "keywords": [
+    "globe",
+    "cobe",
+    "webgl",
+    "maplibre",
+    "openstreetmap",
+    "map",
+    "zoom",
+    "transition",
+    "gta",
+    "svelte",
+    "react"
+  ],
+  "scripts": {
+    "build": "node scripts/build.js",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "dev": "pnpm --filter globe-zoom-gta-site dev",
+    "prepublishOnly": "pnpm build"
+  },
+  "dependencies": {
+    "cobe": "^2.0.1",
+    "maplibre-gl": "^6.19.0"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "svelte": "^5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "esbuild": "^0.28.0",
+    "react": "^19.0.0",
+    "svelte": "^5.57.2",
+    "typescript": "^5.8.0"
+  },
+  "packageManager": "pnpm@9.15.9"
+}

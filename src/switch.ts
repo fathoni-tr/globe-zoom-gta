@@ -1,0 +1,237 @@
+// GTA V–style "character switch" transition: the camera jumps up in a few quick steps
+// (each one a whoosh followed by a short hang), pans across the globe at altitude, then drops
+// down onto the new place in the same rhythm.
+//
+// The camera is a single value — center lat/lon + ln(cobe scale) — that drives both the globe
+// (below the handoff scale) and the street map (above it), so a switch can start from any
+// state, including the middle of another switch.
+
+const RAD = Math.PI / 180
+
+export interface Cam {
+  lat: number
+  lon: number
+  /** ln(cobe scale). */
+  ls: number
+}
+
+export type SegKind = 'rise' | 'drop' | 'pan'
+
+interface Seg {
+  kind: SegKind
+  t0: number
+  /** Motion time (ms). */
+  move: number
+  /** Hang after the motion (ms, 0 for the final step). */
+  hold: number
+  from: Cam
+  to: Cam
+  /** Last segment: lands exactly, with a small settle. */
+  last: boolean
+}
+
+export interface SwitchPlan {
+  segs: Seg[]
+  total: number
+  /** Time when the pan ends (the camera is over the destination from here on). */
+  arriveAt: number
+  /** Camera at the end. */
+  end: Cam
+}
+
+export interface SwitchTiming {
+  /** Maximum number of jumps up / down. */
+  steps: number
+  stepMs: number
+  holdMs: number
+}
+
+/** ln-scale distance of one jump (≈ 4 map zoom levels). */
+const STEP_LN = 2.9
+/** Always drop at least this much onto a target, so even a short switch reads as a jump. */
+const MIN_DROP_LN = 1.6
+
+// ---- Easing ----------------------------------------------------------------------------------
+
+/** CSS-like cubic-bezier(x1, y1, x2, y2) easing. */
+function bezier(x1: number, y1: number, x2: number, y2: number) {
+  const cx = 3 * x1
+  const bx = 3 * (x2 - x1) - cx
+  const ax = 1 - cx - bx
+  const cy = 3 * y1
+  const by = 3 * (y2 - y1) - cy
+  const ay = 1 - cy - by
+  const sx = (t: number) => ((ax * t + bx) * t + cx) * t
+  const dx = (t: number) => (3 * ax * t + 2 * bx) * t + cx
+  return (x: number) => {
+    if (x <= 0) return 0
+    if (x >= 1) return 1
+    let t = x
+    for (let i = 0; i < 6; i++) {
+      const d = dx(t)
+      if (Math.abs(d) < 1e-6) break
+      t -= (sx(t) - x) / d
+    }
+    t = Math.min(1, Math.max(0, t))
+    return ((ay * t + by) * t + cy) * t
+  }
+}
+
+/** A jump: quick wind-up, rush, long glide into the hang. */
+const jump = bezier(0.55, 0, 0.1, 1)
+/** Final landing: same rush with a slight overshoot that settles back. */
+const land = bezier(0.5, 0, 0.18, 1.1)
+const easeInOut = (k: number) => (k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2)
+const easeOutQuad = (k: number) => 1 - (1 - k) ** 2
+
+/** Share of a step that keeps drifting through the hang, so the camera never freezes. */
+const DRIFT = 0.06
+
+function stepProgress(seg: Seg, t: number): number {
+  if (seg.last) return land(Math.min(1, t / seg.move))
+  const span = seg.move + seg.hold
+  return (1 - DRIFT) * jump(Math.min(1, t / seg.move)) + DRIFT * easeOutQuad(Math.min(1, t / span))
+}
+
+// ---- Sphere math -----------------------------------------------------------------------------
+
+function vec(lat: number, lon: number): [number, number, number] {
+  const a = lat * RAD
+  const b = lon * RAD
+  return [Math.cos(a) * Math.cos(b), Math.cos(a) * Math.sin(b), Math.sin(a)]
+}
+
+/** Great-circle angle between two points (radians). */
+export function angleBetween(a: { lat: number; lon: number }, b: { lat: number; lon: number }) {
+  const p = vec(a.lat, a.lon)
+  const q = vec(b.lat, b.lon)
+  const dot = p[0] * q[0] + p[1] * q[1] + p[2] * q[2]
+  return Math.acos(Math.min(1, Math.max(-1, dot)))
+}
+
+/** Point at fraction `k` along the great circle from `a` to `b`. */
+function slerp(a: Cam, b: Cam, k: number): { lat: number; lon: number } {
+  const d = angleBetween(a, b)
+  if (d < 1e-6) return { lat: a.lat, lon: a.lon }
+  const p = vec(a.lat, a.lon)
+  const q = vec(b.lat, b.lon)
+  const s = Math.sin(d)
+  const wa = Math.sin((1 - k) * d) / s
+  const wb = Math.sin(k * d) / s
+  const x = wa * p[0] + wb * q[0]
+  const y = wa * p[1] + wb * q[1]
+  const z = wa * p[2] + wb * q[2]
+  return { lat: Math.atan2(z, Math.hypot(x, y)) / RAD, lon: Math.atan2(y, x) / RAD }
+}
+
+// ---- Planning --------------------------------------------------------------------------------
+
+/**
+ * Plan a switch from the current camera to `to` (null = back out to the globe at `endLs`).
+ * `baseLs` is the globe's resting scale (the highest the camera ever goes).
+ */
+export function planSwitch(
+  from: Cam,
+  to: { lat: number; lon: number } | null,
+  endLs: number,
+  baseLs: number,
+  timing: SwitchTiming,
+): SwitchPlan {
+  const segs: Seg[] = []
+  let t = 0
+  let cam = from
+
+  const legs = (target: Cam, last: boolean) => {
+    const delta = target.ls - cam.ls
+    if (Math.abs(delta) < 0.05) {
+      cam = { ...target }
+      return
+    }
+    const n = Math.max(1, Math.min(timing.steps, Math.ceil(Math.abs(delta) / STEP_LN - 0.15)))
+    for (let i = 1; i <= n; i++) {
+      const next: Cam = { lat: target.lat, lon: target.lon, ls: i === n ? target.ls : cam.ls + delta / n }
+      const isLast = last && i === n
+      const seg: Seg = {
+        kind: delta < 0 ? 'rise' : 'drop',
+        t0: t,
+        move: timing.stepMs,
+        hold: isLast ? 0 : timing.holdMs,
+        from: cam,
+        to: next,
+        last: isLast,
+      }
+      segs.push(seg)
+      t += seg.move + seg.hold
+      cam = next
+    }
+  }
+
+  if (!to) {
+    legs({ lat: cam.lat, lon: cam.lon, ls: endLs }, true)
+    return { segs, total: t, arriveAt: 0, end: cam }
+  }
+
+  // Altitude of the pan: high enough to see both places, never above the resting globe, and
+  // at least one jump above the destination.
+  const d = angleBetween(cam, to)
+  const fit = d < Math.PI / 2 ? Math.log(0.6 / (0.8 * Math.max(Math.sin(d), 1e-6))) : baseLs
+  const topLs = Math.max(baseLs, Math.min(cam.ls, fit, endLs - MIN_DROP_LN))
+
+  legs({ lat: cam.lat, lon: cam.lon, ls: topLs }, false)
+
+  if (d > 1e-5) {
+    // On-screen travel (in half-canvas units) sets the pan duration.
+    const travel = 0.8 * Math.exp(topLs) * Math.min(d, Math.PI)
+    const move = Math.min(2000, Math.max(650, 520 + 480 * travel))
+    const seg: Seg = {
+      kind: 'pan',
+      t0: t,
+      move,
+      hold: Math.round(timing.holdMs * 0.5),
+      from: cam,
+      to: { lat: to.lat, lon: to.lon, ls: topLs },
+      last: false,
+    }
+    segs.push(seg)
+    t += seg.move + seg.hold
+    cam = seg.to
+  }
+  const arriveAt = t
+
+  legs({ lat: to.lat, lon: to.lon, ls: endLs }, true)
+  return { segs, total: t, arriveAt, end: cam }
+}
+
+export interface SwitchSample {
+  cam: Cam
+  /** Index of the active segment (-1 once finished). */
+  index: number
+  kind: SegKind | null
+  done: boolean
+}
+
+/** Camera at `t` ms into the plan. */
+export function samplePlan(plan: SwitchPlan, t: number): SwitchSample {
+  const segs = plan.segs
+  if (segs.length === 0 || t >= plan.total) {
+    return { cam: { ...plan.end }, index: -1, kind: null, done: true }
+  }
+  let i = segs.length - 1
+  while (i > 0 && segs[i].t0 > t) i--
+  const seg = segs[i]
+  const local = t - seg.t0
+  if (seg.kind === 'pan') {
+    const k = easeInOut(Math.min(1, local / seg.move))
+    const c = slerp(seg.from, seg.to, k)
+    // Pull back a little mid-pan on long hops, like a camera gaining altitude.
+    const dip = 0.18 * Math.min(1, angleBetween(seg.from, seg.to)) * Math.sin(Math.PI * k)
+    return { cam: { ...c, ls: seg.from.ls - dip }, index: i, kind: 'pan', done: false }
+  }
+  const k = stepProgress(seg, local)
+  return {
+    cam: { lat: seg.to.lat, lon: seg.to.lon, ls: seg.from.ls + (seg.to.ls - seg.from.ls) * k },
+    index: i,
+    kind: seg.kind,
+    done: false,
+  }
+}
