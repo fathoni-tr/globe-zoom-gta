@@ -73,9 +73,11 @@ function resolve(o: GlobeZoomOptions) {
     transition: o.transition ?? 'smooth',
     switchOpts: {
       steps: Math.max(1, Math.round(sw.steps ?? 3)),
-      stepMs: Math.max(60, sw.stepMs ?? 170),
-      holdMs: Math.max(0, sw.holdMs ?? 480),
-      dropHoldMs: Math.max(0, sw.dropHoldMs ?? 1100),
+      stepMs: Math.max(60, sw.stepMs ?? 520),
+      shake: Math.max(0, sw.shake ?? 1),
+      holdMs: Math.max(0, sw.holdMs ?? 850),
+      topHoldMs: Math.max(0, sw.topHoldMs ?? 1200),
+      dropHoldMs: Math.max(0, sw.dropHoldMs ?? 1600),
       landMs: Math.max(200, sw.landMs ?? 850),
       maxWaitMs: Math.max(0, sw.maxWaitMs ?? 2500),
       effects: sw.effects ?? true,
@@ -348,6 +350,8 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     passed: number
     /** Time spent waiting at the current hang (ms). */
     waited: number
+    /** Plan time of the next pop (a jump's fastest point), or null. */
+    popAt: number | null
   }
   let sw: Running | null = null
   /** Destination of the last switch. */
@@ -363,6 +367,49 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
   /** Destination tint (like GTA's character color) and how much of it is applied. */
   let tintRgb: RGB = [0.19, 0.82, 0.35]
   let tintMix = 0
+
+  // ---- Camera wiggle: a handheld sway that never stops (even in the pauses), plus a jolt on
+  // every jump. Applied as one CSS transform to the globe canvas and the street map, so both
+  // always move together.
+  let shakeAmt = 0
+  let jolt = 0
+  let shakeTime = 0
+  const shakePhase = Array.from({ length: 9 }, () => Math.random() * Math.PI * 2)
+  let shownShake = ''
+
+  function applyShake(dt: number) {
+    const s = o.switchOpts
+    // Reduced motion: a gentler sway and no jolts.
+    const k = s.effects ? s.shake * (reduced ? 0.7 : 1) : 0
+    const want = sw ? k : 0
+    shakeAmt += (want - shakeAmt) * (1 - Math.exp(-dt * (want ? 4 : 2)))
+    jolt *= Math.exp(-dt * 7)
+    if (reduced) jolt = 0
+    shakeTime += dt
+    let transform = ''
+    if (shakeAmt > 0.002 || jolt > 0.002) {
+      const t = shakeTime
+      const p = shakePhase
+      const w = (f: number, i: number) => Math.sin(2 * Math.PI * f * t + p[i])
+      // Slow sway: a few incommensurate sines per axis read as a hand-held camera.
+      const sway = (a: number, b: number, c: number) => 0.6 * w(0.31, a) + 0.3 * w(0.77, b) + 0.1 * w(1.63, c)
+      const px = size * 0.009 * shakeAmt
+      // Jolt: a fast, decaying shake on each jump.
+      const jx = size * 0.007 * jolt * Math.sin(2 * Math.PI * 9 * t + p[0])
+      const jy = size * 0.007 * jolt * Math.sin(2 * Math.PI * 11 * t + p[1])
+      const x = px * sway(0, 1, 2) + jx
+      const y = px * sway(3, 4, 5) + jy
+      const rot = 0.8 * shakeAmt * sway(6, 7, 8) + 0.45 * jolt * Math.sin(2 * Math.PI * 7 * t)
+      // Slightly zoomed in so the moved image never shows an edge inside the mask.
+      const scale = 1 + 0.035 * Math.max(shakeAmt, jolt) + 0.005 * shakeAmt * w(0.19, 2)
+      transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px) rotate(${rot.toFixed(3)}deg) scale(${scale.toFixed(4)})`
+    }
+    if (transform === shownShake) return
+    shownShake = transform
+    canvas.style.transform = transform
+    const lensEl = root.querySelector<HTMLElement>('.gz-lens')
+    if (lensEl) lensEl.style.transform = transform
+  }
 
   /** ln(scale) where a switch onto `m` ends: street level once the map is ready. */
   function endLsFor(m: GlobeZoomMarker | undefined): number {
@@ -389,11 +436,15 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       target ? { lat: target.lat, lon: target.lon } : null,
       endLs,
       Math.log(o.scale),
+      // Reduced motion (e.g. Windows "Animation effects" off) keeps the same eased jumps and
+      // pauses; `applyFx` / `applyShake` drop the pop, blur, grain flicker and jolts and halve
+      // the sway.
       {
-        steps: reduced ? 1 : s.steps,
-        stepMs: s.stepMs * (reduced ? 2 : 1),
-        holdMs: reduced ? s.holdMs * 0.5 : s.holdMs,
-        dropHoldMs: reduced ? s.dropHoldMs * 0.5 : s.dropHoldMs,
+        steps: s.steps,
+        stepMs: s.stepMs,
+        holdMs: s.holdMs,
+        topHoldMs: s.topHoldMs,
+        dropHoldMs: s.dropHoldMs,
         landMs: s.landMs,
       },
     )
@@ -408,6 +459,7 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       fetched: [],
       passed: 0,
       waited: 0,
+      popAt: null,
     }
     // Start downloading the street-map tiles of every hang (and the landing) right away: the
     // rise and the pan give them time, so each hang shows a finished map.
@@ -450,8 +502,10 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     const seg = running.plan.segs[running.index]
     if (!seg) return
     const s = o.switchOpts
-    // Every cut pops: flash, chromatic aberration, blur.
-    if (seg.kind !== 'pan') flash = 1
+    // Every jump pops (flash, chromatic aberration, blur, jolt) — at its fastest point, not at
+    // its start: the jumps ease in, so the hit lands where the motion peaks.
+    const peak = seg.kind === 'pan' ? 0 : seg.move * (seg.last && seg.kind === 'drop' ? 0.25 : 0.42)
+    if (seg.kind !== 'pan') running.popAt = seg.t0 + peak
     if (!s.sound) return
     // A low drone holds while the camera is up (rise, hang, pan) and fades once it drops.
     if ((seg.kind === 'rise' || seg.kind === 'pan') && !running.drone) running.drone = sfxDrone(s.volume)
@@ -460,9 +514,9 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       running.drone = null
     }
     if (seg.kind === 'pan') sfxPan(seg.move, s.volume)
-    // Last cut down: the biggest hit, with a rising "wooP" into the swoop.
-    else if (seg.kind === 'drop' && seg.last) sfxLand(s.volume)
-    else sfxJump(seg.kind === 'rise', seg.move, s.volume)
+    // Last drop: the biggest hit, with a rising "wooP" into the swoop.
+    else if (seg.kind === 'drop' && seg.last) sfxLand(s.volume, peak)
+    else sfxJump(seg.kind === 'rise', seg.move, s.volume, true, peak)
   }
 
   /** One frame of the switch mode: start / advance a switch, effects, street map. */
@@ -497,6 +551,11 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
           onSegment(sw)
         }
       }
+      if (sw.popAt !== null && local >= sw.popAt) {
+        sw.popAt = null
+        flash = 1
+        jolt = 1
+      }
       // Over the destination (after the pan): tint toward its color, like GTA's character color.
       tinting = !!sw.toId && local >= sw.plan.arriveAt
       setCam(sample.cam)
@@ -521,24 +580,28 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     const now = centerOf(phi, theta)
     const vp = dt > 0 && sw ? (angleBetween(prev, now) * 0.8 * zoom) / dt : 0
     applyFx(dt, vz, vp, tinting)
+    applyShake(dt)
     driveLens(t, target)
   }
 
   function applyFx(dt: number, vz: number, vp: number, tinting: boolean) {
     if (!fx) return
-    const on = o.switchOpts.effects && !reduced
+    const on = o.switchOpts.effects
+    // Reduced motion: keep the (static) grade, vignette and tint; no pop, blur or grain flicker.
+    const moving = on && !reduced
     const want = on && sw ? 1 : 0
     mood += (want - mood) * (1 - Math.exp(-dt * (want ? 9 : 3.5)))
-    flash *= Math.exp(-dt * 6.5)
-    if (!on) flash = 0
-    const blur = on ? Math.min(2.6, 0.14 * vz + 0.3 * vp) : 0
+    // The pop of a cut is short (~0.2 s) so the hang after it reads as a still pause.
+    flash *= Math.exp(-dt * 11)
+    if (!moving) flash = 0
+    const blur = moving ? Math.min(2.6, 0.14 * vz + 0.3 * vp) : 0
     blurPx += (blur - blurPx) * (1 - Math.exp(-dt * 30))
     if (tinting && sw?.toId) {
       const m = o.markers.find((x) => x.id === sw!.toId)
       if (m) tintRgb = toRgb(m.color, o.markerColor)
     }
     tintMix += ((tinting ? 1 : 0) - tintMix) * (1 - Math.exp(-dt * (tinting ? 2.5 : 4)))
-    const filter = fx.update(mood, flash, blurPx, tintRgb, tintMix)
+    const filter = fx.update(mood, flash, blurPx, tintRgb, tintMix, moving)
     if (filter !== shownFilter) {
       shownFilter = filter
       root.style.filter = filter
