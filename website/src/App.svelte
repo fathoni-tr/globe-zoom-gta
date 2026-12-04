@@ -21,7 +21,7 @@
       markers={places}
       focusId={selectedId}
       transition="switch"
-      switch={{ sound }}
+      switch={{ sound, volume: 1 }}
       interactive
       start={{ lat: -7.3, lon: 110 }}
       mapSamples={MAP_SAMPLES_MAX}
@@ -81,8 +81,6 @@
         map by <a href="https://maplibre.org">MapLibre GL JS</a>, map data ©
         <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, tiles ©
         <a href="https://carto.com/attributions">CARTO</a>.
-        <br />
-        <a href="https://github.com/fathoni-tr/globe-zoom-gta">Source on GitHub</a>
       </footer>
     </div>
   </section>

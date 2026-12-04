@@ -2,10 +2,12 @@
 // a reference GTA V switch (dominant 45–50 Hz, pitch snapping ~95 → 45 Hz in ~60 ms, little
 // energy above 250 Hz):
 // - every jump: a dark sub "dumm" with a low thud and a dark whoosh;
-// - while up high: a low drone (45 / 49.5 Hz + low noise) that fades once the camera drops;
-// - the pan: a longer sub hit and a low rumble under it;
+// - ambient: a low drone (45 / 49.5 Hz + low noise) under the whole switch and while parked on a
+//   place; it only fades once the camera is back on the globe (silent there);
+// - the pan: no hit, only a low rumble and a dark swoosh under it;
 // - the last drop: the biggest hit, a riser into the swoop and a sub tail under the glide.
-// Everything runs through a small reverb and a compressor so it sounds dense but never clips.
+// Everything runs through a small reverb, a compressor and a limiter with makeup gain: loud and
+// dense, but the peaks stay under 0 dBFS (no clipping).
 // Browsers only start audio after a user gesture; until then the calls are silent no-ops.
 
 interface Bus {
@@ -54,6 +56,23 @@ function saturation(amount: number): Float32Array<ArrayBuffer> {
   return curve
 }
 
+/** Output level boost before the limiter. */
+const MAKEUP = 2.2
+
+/** Transparent below ~0.7, then bends smoothly towards `ceiling` (never reaches full scale). */
+function softLimit(ceiling: number): Float32Array<ArrayBuffer> {
+  const n = 2048
+  const knee = 0.7 * ceiling
+  const curve = new Float32Array(new ArrayBuffer(n * 4))
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1
+    const a = Math.abs(x)
+    const y = a <= knee ? a : knee + (ceiling - knee) * Math.tanh((a - knee) / (ceiling - knee))
+    curve[i] = Math.sign(x) * y
+  }
+  return curve
+}
+
 function createBus(ac: BaseAudioContext, destination: AudioNode): Bus {
   const comp = ac.createDynamicsCompressor()
   // Gentle glue only: heavy compression smears the hits' fast decay.
@@ -62,9 +81,20 @@ function createBus(ac: BaseAudioContext, destination: AudioNode): Bus {
   comp.ratio.value = 3
   comp.attack.value = 0.003
   comp.release.value = 0.12
-  const master = ac.createGain()
-  master.gain.value = 0.9
-  comp.connect(master).connect(destination)
+  // Makeup gain into a fast limiter, then a soft clipper as the last safety: the hits get much
+  // louder (≈ +6 dB on average) while the peaks stay under 0 dBFS.
+  const makeup = ac.createGain()
+  makeup.gain.value = MAKEUP
+  const limiter = ac.createDynamicsCompressor()
+  limiter.threshold.value = -6
+  limiter.knee.value = 0
+  limiter.ratio.value = 20
+  limiter.attack.value = 0.001
+  limiter.release.value = 0.09
+  const safety = ac.createWaveShaper()
+  safety.curve = softLimit(0.97)
+  safety.oversample = '4x'
+  comp.connect(makeup).connect(limiter).connect(safety).connect(destination)
   const reverb = ac.createConvolver()
   reverb.buffer = impulse(ac)
   const wet = ac.createGain()
@@ -134,7 +164,7 @@ function boom(bus: Bus, t: number, o: BoomOptions) {
   body.frequency.value = 230
   body.Q.value = 0.6
   const bodyGain = ac.createGain()
-  bodyGain.gain.value = 1.3
+  bodyGain.gain.value = 2.4
   sub.connect(drive).connect(body).connect(bodyGain).connect(amp)
   amp.connect(bus.dry)
   const send = ac.createGain()
@@ -235,19 +265,28 @@ function rumble(bus: Bus, t: number, dur: number, level: number) {
   lp.connect(amp).connect(bus.dry)
 }
 
+interface DroneVoice {
+  /** Fade out from time `at`. */
+  fade: (at: number) => void
+  /** Change the level smoothly. */
+  setVolume: (vol: number) => void
+}
+
 /**
- * Low drone held while the camera is up high: low-passed noise plus two sub sines, breathing
- * slowly. Returns a function that fades it out from a given time.
+ * Ambient low drone: low-passed noise plus two sub sines, breathing slowly. Held until faded.
  */
-function droneVoice(bus: Bus, t: number, vol: number): (at: number) => void {
+function droneVoice(bus: Bus, t: number, vol: number): DroneVoice {
   const { ac } = bus
   const amp = ac.createGain()
   amp.gain.setValueAtTime(0.0001, t)
-  amp.gain.exponentialRampToValueAtTime(0.5 * vol, t + 0.4)
-  amp.connect(bus.dry)
+  amp.gain.exponentialRampToValueAtTime(0.5, t + 0.4)
+  // Volume after the envelope, so it can follow the volume option while the drone holds.
+  const level = ac.createGain()
+  level.gain.value = vol
+  amp.connect(level).connect(bus.dry)
   const send = ac.createGain()
   send.gain.value = 0.25
-  amp.connect(send).connect(bus.wet)
+  level.connect(send).connect(bus.wet)
 
   const src = ac.createBufferSource()
   src.buffer = bus.noise
@@ -274,7 +313,7 @@ function droneVoice(bus: Bus, t: number, vol: number): (at: number) => void {
   const lfo = ac.createOscillator()
   lfo.frequency.value = 0.4
   const depth = ac.createGain()
-  depth.gain.value = 0.12 * vol
+  depth.gain.value = 0.12
   lfo.connect(depth).connect(amp.gain)
 
   const sources = [src, ...subs, lfo]
@@ -282,13 +321,18 @@ function droneVoice(bus: Bus, t: number, vol: number): (at: number) => void {
   subs.forEach((o) => o.start(t))
   lfo.start(t)
   let stopped = false
-  return (at: number) => {
-    if (stopped) return
-    stopped = true
-    amp.gain.cancelScheduledValues(at)
-    amp.gain.setTargetAtTime(0, at, 0.35)
-    depth.gain.setTargetAtTime(0, at, 0.2)
-    sources.forEach((s) => s.stop(at + 2))
+  return {
+    fade(at) {
+      if (stopped) return
+      stopped = true
+      amp.gain.cancelScheduledValues(at)
+      amp.gain.setTargetAtTime(0, at, 0.35)
+      depth.gain.setTargetAtTime(0, at, 0.2)
+      sources.forEach((s) => s.stop(at + 2))
+    },
+    setVolume(v) {
+      if (!stopped) level.gain.setTargetAtTime(v, ac.currentTime, 0.1)
+    },
   }
 }
 
@@ -334,9 +378,8 @@ function jumpVoice(bus: Bus, t: number, up: boolean, dur: number, vol: number, w
   }
 }
 
-/** Moving to the new place: a longer sub hit, a low rumble under the pan, a dark swoosh. */
+/** Moving to the new place: no hit, only a low rumble under the pan and a dark swoosh. */
 function panVoice(bus: Bus, t: number, dur: number, vol: number) {
-  boom(bus, t, { from: 90, to: 44, glide: 0.07, decay: 1.1, level: 1.05 * vol, send: 0.18, thud: 600 })
   rumble(bus, t, dur, 0.18 * vol)
   whoosh(bus, t + 0.05, dur, [200, 1000, 240], 0.22 * vol, 0.3)
 }
@@ -428,16 +471,30 @@ export function sfxLand(volume = 0.5, delayMs = 0): void {
   play((bus, t) => landVoice(bus, t, volume), delayMs)
 }
 
-/** Start the altitude drone; call the returned function to fade it out. */
-export function sfxDrone(volume = 0.5): () => void {
-  let fade: ((at: number) => void) | null = null
+export interface SfxDrone {
+  /** Fade the drone out (it cannot be restarted; start a new one). */
+  stop: () => void
+  /** Follow a new volume without restarting. */
+  setVolume: (volume: number) => void
+}
+
+/** Start the ambient drone; it holds until `stop()`. */
+export function sfxDrone(volume = 0.5): SfxDrone {
+  let voice: DroneVoice | null = null
   let stopped = false
+  let vol = volume
   play((bus, t) => {
-    if (!stopped) fade = droneVoice(bus, t, volume)
+    if (!stopped) voice = droneVoice(bus, t, vol)
   })
-  return () => {
-    stopped = true
-    if (fade && live) fade(live.ac.currentTime)
+  return {
+    stop() {
+      stopped = true
+      if (voice && live) voice.fade(live.ac.currentTime)
+    },
+    setVolume(v) {
+      vol = v
+      voice?.setVolume(v)
+    },
   }
 }
 
@@ -466,7 +523,8 @@ export function renderSfx(kind: SfxPreview, volume = 0.5, sampleRate = 44100): P
   if (kind === 'land') landVoice(bus, t0, volume)
   if (kind === 'switch') {
     let t = t0
-    const fade = droneVoice(bus, t, volume)
+    // Ambient drone under the whole switch, still holding after the landing (parked on a place).
+    droneVoice(bus, t, volume)
     for (let i = 0; i < 3; i++) {
       jumpWhoosh(bus, t + hit - 0.18, step, true, volume)
       jumpVoice(bus, t + hit, true, step, volume, true, false)
@@ -474,7 +532,6 @@ export function renderSfx(kind: SfxPreview, volume = 0.5, sampleRate = 44100): P
     }
     panVoice(bus, t, 1.4, volume)
     t += 1.4 + hold
-    fade(t)
     for (let i = 0; i < 2; i++) {
       jumpWhoosh(bus, t + hit - 0.18, step, false, volume)
       jumpVoice(bus, t + hit, false, step, volume, true, false)
