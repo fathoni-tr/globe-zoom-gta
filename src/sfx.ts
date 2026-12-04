@@ -5,7 +5,8 @@
 // - while up high: a low drone (45 / 49.5 Hz + low noise) that fades once the camera drops;
 // - the pan: a longer sub hit and a low rumble under it;
 // - the last drop: the biggest hit, a riser into the swoop and a sub tail under the glide.
-// Everything runs through a small reverb and a compressor so it sounds dense but never clips.
+// Everything runs through a small reverb, a compressor and a limiter with makeup gain: loud and
+// dense, but the peaks stay under 0 dBFS (no clipping).
 // Browsers only start audio after a user gesture; until then the calls are silent no-ops.
 
 interface Bus {
@@ -54,6 +55,23 @@ function saturation(amount: number): Float32Array<ArrayBuffer> {
   return curve
 }
 
+/** Output level boost before the limiter. */
+const MAKEUP = 2.2
+
+/** Transparent below ~0.7, then bends smoothly towards `ceiling` (never reaches full scale). */
+function softLimit(ceiling: number): Float32Array<ArrayBuffer> {
+  const n = 2048
+  const knee = 0.7 * ceiling
+  const curve = new Float32Array(new ArrayBuffer(n * 4))
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1
+    const a = Math.abs(x)
+    const y = a <= knee ? a : knee + (ceiling - knee) * Math.tanh((a - knee) / (ceiling - knee))
+    curve[i] = Math.sign(x) * y
+  }
+  return curve
+}
+
 function createBus(ac: BaseAudioContext, destination: AudioNode): Bus {
   const comp = ac.createDynamicsCompressor()
   // Gentle glue only: heavy compression smears the hits' fast decay.
@@ -62,9 +80,20 @@ function createBus(ac: BaseAudioContext, destination: AudioNode): Bus {
   comp.ratio.value = 3
   comp.attack.value = 0.003
   comp.release.value = 0.12
-  const master = ac.createGain()
-  master.gain.value = 0.9
-  comp.connect(master).connect(destination)
+  // Makeup gain into a fast limiter, then a soft clipper as the last safety: the hits get much
+  // louder (≈ +6 dB on average) while the peaks stay under 0 dBFS.
+  const makeup = ac.createGain()
+  makeup.gain.value = MAKEUP
+  const limiter = ac.createDynamicsCompressor()
+  limiter.threshold.value = -6
+  limiter.knee.value = 0
+  limiter.ratio.value = 20
+  limiter.attack.value = 0.001
+  limiter.release.value = 0.09
+  const safety = ac.createWaveShaper()
+  safety.curve = softLimit(0.97)
+  safety.oversample = '4x'
+  comp.connect(makeup).connect(limiter).connect(safety).connect(destination)
   const reverb = ac.createConvolver()
   reverb.buffer = impulse(ac)
   const wet = ac.createGain()
@@ -134,7 +163,7 @@ function boom(bus: Bus, t: number, o: BoomOptions) {
   body.frequency.value = 230
   body.Q.value = 0.6
   const bodyGain = ac.createGain()
-  bodyGain.gain.value = 1.3
+  bodyGain.gain.value = 2.4
   sub.connect(drive).connect(body).connect(bodyGain).connect(amp)
   amp.connect(bus.dry)
   const send = ac.createGain()

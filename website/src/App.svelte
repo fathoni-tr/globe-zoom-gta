@@ -21,7 +21,7 @@
       markers={places}
       focusId={selectedId}
       transition="switch"
-      switch={{ sound }}
+      switch={{ sound, volume: 1 }}
       interactive
       start={{ lat: -7.3, lon: 110 }}
       mapSamples={MAP_SAMPLES_MAX}
