@@ -3,42 +3,31 @@
   import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
   import { places } from './places'
 
-  type Transition = 'smooth' | 'switch'
+  /** Smooth globe → street map zoom (the original library) lives on its own site. */
+  const SMOOTH_URL = 'https://globezoomcore.vercel.app'
 
-  let transition = $state<Transition>('switch')
   let sound = $state(false)
-  let selectedId = $state<string | null>(null)
-  /** Place under the pointer (list row or globe dot): the smooth globe zooms there. */
-  let hoverId = $state<string | null>(null)
   /** The switch is a deliberate move (like picking a character): only clicks trigger it. */
-  const focusId = $derived(transition === 'switch' ? selectedId : (hoverId ?? selectedId))
+  let selectedId = $state<string | null>(null)
   const selected = $derived(places.find((p) => p.id === selectedId) ?? null)
 
   const toggle = (id: string) => (selectedId = selectedId === id ? null : id)
-
-  function setTransition(next: Transition) {
-    transition = next
-    hoverId = null
-  }
 </script>
 
 <main>
   <aside class="dock">
-    {#key transition}
-      <GlobeZoom
-        markers={places}
-        {focusId}
-        {transition}
-        switch={{ sound }}
-        interactive
-        start={{ lat: -7.3, lon: 110 }}
-        mapSamples={MAP_SAMPLES_MAX}
-        map={{ workerUrl, cartoKey: import.meta.env.VITE_CARTO_KEY }}
-        label="Globe with {places.length} places. Click a dot to select it."
-        onHover={(id) => (hoverId = id)}
-        onSelect={toggle}
-      />
-    {/key}
+    <GlobeZoom
+      markers={places}
+      focusId={selectedId}
+      transition="switch"
+      switch={{ sound }}
+      interactive
+      start={{ lat: -7.3, lon: 110 }}
+      mapSamples={MAP_SAMPLES_MAX}
+      map={{ workerUrl, cartoKey: import.meta.env.VITE_CARTO_KEY }}
+      label="Globe with {places.length} places. Click a dot to select it."
+      onSelect={toggle}
+    />
   </aside>
 
   <section class="panel">
@@ -46,53 +35,27 @@
       <header>
         <h1>globe-zoom-gta</h1>
         <p class="lead">
-          A dotted WebGL globe that zooms into a place and hands off, without a pause, to a street
-          map — smoothly, or with a GTA-style character switch.
+          A dotted WebGL globe and a street map, linked by a GTA-style character switch.
         </p>
         <pre><code>pnpm add globe-zoom-gta</code></pre>
       </header>
 
       <div class="controls">
-        <div class="segmented" role="radiogroup" aria-label="Transition">
-          <button
-            type="button"
-            role="radio"
-            aria-checked={transition === 'switch'}
-            onclick={() => setTransition('switch')}>GTA switch</button
-          >
-          <button
-            type="button"
-            role="radio"
-            aria-checked={transition === 'smooth'}
-            onclick={() => setTransition('smooth')}>Smooth</button
-          >
-        </div>
-        {#if transition === 'switch'}
-          <label class="sound">
-            <input type="checkbox" bind:checked={sound} />
-            Sound
-          </label>
-        {/if}
+        <label class="sound">
+          <input type="checkbox" bind:checked={sound} />
+          Sound
+        </label>
+        <a class="alt" href={SMOOTH_URL}>Smooth zoom instead? globe-zoom core →</a>
       </div>
-      <p class="hint">
-        {#if transition === 'switch'}
-          Click a place: the camera jumps up, pans across the globe and drops onto it.
-        {:else}
-          Hover a place: the globe zooms in and hands off to the street map.
-        {/if}
-      </p>
+      <p class="hint">Click a place: the camera jumps up, pans across the globe and drops onto it.</p>
 
       <ul aria-label="Places">
         {#each places as p (p.id)}
           <li>
             <button
               type="button"
-              class:active={p.id === focusId}
+              class:active={p.id === selectedId}
               aria-pressed={p.id === selectedId}
-              onpointerenter={() => (hoverId = p.id)}
-              onpointerleave={() => (hoverId = null)}
-              onfocus={() => (hoverId = p.id)}
-              onblur={() => (hoverId = null)}
               onclick={() => toggle(p.id)}
             >
               <span class="dot" style="background: {p.color}" aria-hidden="true"></span>
@@ -171,37 +134,25 @@
   }
   .controls {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 1rem;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
   }
-  .segmented {
-    display: inline-flex;
-    padding: 0.1875rem;
-    border: 1px solid var(--separator);
-    border-radius: 0.5rem;
-    background: var(--surface);
-  }
-  .segmented button {
-    padding: 0.3125rem 0.75rem;
-    border: 0;
-    border-radius: 0.3125rem;
-    background: none;
-    color: var(--label-2);
-    font: inherit;
-    font-size: 0.875rem;
-    cursor: pointer;
-    transition:
-      background-color 150ms ease-out,
-      color 150ms ease-out;
-  }
-  .segmented button[aria-checked='true'] {
-    background: var(--window);
-    color: var(--label);
-  }
-  .segmented button:focus-visible,
-  .sound input:focus-visible {
+  .sound input:focus-visible,
+  .alt:focus-visible {
     outline: 2px solid var(--label-2);
-    outline-offset: 1px;
+    outline-offset: 2px;
+  }
+  .alt {
+    color: var(--label-2);
+    font-size: 0.875rem;
+    text-decoration: none;
+    border-radius: 0.25rem;
+    transition: color 150ms ease-out;
+  }
+  .alt:hover {
+    color: var(--label);
   }
   .sound {
     display: inline-flex;
