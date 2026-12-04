@@ -390,13 +390,17 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       target ? { lat: target.lat, lon: target.lon } : null,
       endLs,
       Math.log(o.scale),
+      // Reduced motion (e.g. Windows "Animation effects" off) keeps the 3 jumps and the pauses —
+      // quick cuts are not heavy motion — but drops the drift and turns the final swoop into a
+      // cut too; the pop, blur and grain flicker are off in `applyFx`.
       {
-        steps: reduced ? 1 : s.steps,
-        stepMs: s.stepMs * (reduced ? 2 : 1),
-        holdMs: reduced ? s.holdMs * 0.5 : s.holdMs,
-        topHoldMs: reduced ? s.topHoldMs * 0.5 : s.topHoldMs,
-        dropHoldMs: reduced ? s.dropHoldMs * 0.5 : s.dropHoldMs,
-        landMs: s.landMs,
+        steps: s.steps,
+        stepMs: s.stepMs,
+        holdMs: s.holdMs,
+        topHoldMs: s.topHoldMs,
+        dropHoldMs: s.dropHoldMs,
+        landMs: reduced ? s.stepMs : s.landMs,
+        drift: reduced ? 0 : undefined,
       },
     )
     sw?.drone?.()
@@ -528,20 +532,22 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
 
   function applyFx(dt: number, vz: number, vp: number, tinting: boolean) {
     if (!fx) return
-    const on = o.switchOpts.effects && !reduced
+    const on = o.switchOpts.effects
+    // Reduced motion: keep the (static) grade, vignette and tint; no pop, blur or grain flicker.
+    const moving = on && !reduced
     const want = on && sw ? 1 : 0
     mood += (want - mood) * (1 - Math.exp(-dt * (want ? 9 : 3.5)))
     // The pop of a cut is short (~0.2 s) so the hang after it reads as a still pause.
     flash *= Math.exp(-dt * 11)
-    if (!on) flash = 0
-    const blur = on ? Math.min(2.6, 0.14 * vz + 0.3 * vp) : 0
+    if (!moving) flash = 0
+    const blur = moving ? Math.min(2.6, 0.14 * vz + 0.3 * vp) : 0
     blurPx += (blur - blurPx) * (1 - Math.exp(-dt * 30))
     if (tinting && sw?.toId) {
       const m = o.markers.find((x) => x.id === sw!.toId)
       if (m) tintRgb = toRgb(m.color, o.markerColor)
     }
     tintMix += ((tinting ? 1 : 0) - tintMix) * (1 - Math.exp(-dt * (tinting ? 2.5 : 4)))
-    const filter = fx.update(mood, flash, blurPx, tintRgb, tintMix)
+    const filter = fx.update(mood, flash, blurPx, tintRgb, tintMix, moving)
     if (filter !== shownFilter) {
       shownFilter = filter
       root.style.filter = filter

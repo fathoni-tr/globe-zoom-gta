@@ -62,7 +62,7 @@ export interface SwitchFx {
    * motion blur, `tint` destination color mixed in by `tintMix` 0..1.
    * Returns the CSS `filter` for the globe/map container ('' when idle).
    */
-  update(amount: number, flash: number, blurPx: number, tint: RGB, tintMix: number): string
+  update(amount: number, flash: number, blurPx: number, tint: RGB, tintMix: number, animate?: boolean): string
 }
 
 export function createSwitchFx(): SwitchFx {
@@ -162,7 +162,15 @@ export function createSwitchFx(): SwitchFx {
     offB.setAttribute('dy', (-px * 0.25).toFixed(1))
   }
 
-  function update(amount: number, flash: number, blurPx: number, tint: RGB, tintMix: number): string {
+  function update(
+    amount: number,
+    flash: number,
+    blurPx: number,
+    tint: RGB,
+    tintMix: number,
+    /** Live grain (off with reduced motion: the grain stays, still). */
+    animate = true,
+  ): string {
     const quiet = amount < 0.004 && flash < 0.004 && blurPx < 0.04
     grade(quiet ? 0 : amount, tint, tintMix)
     split(quiet ? 0 : 13 * flash)
@@ -170,7 +178,7 @@ export function createSwitchFx(): SwitchFx {
     set('grain', grainEl, quiet ? 0 : 0.28 * amount)
     set('vignette', vignette, quiet ? 0 : amount)
     set('flash', flashEl, quiet ? 0 : 0.3 * flash)
-    if (!quiet && amount > 0.01) {
+    if (animate && !quiet && amount > 0.01) {
       // Live grain: jump the noise texture around every frame.
       grainEl.style.backgroundPosition = `${(Math.random() * 128) | 0}px ${(Math.random() * 128) | 0}px`
     }

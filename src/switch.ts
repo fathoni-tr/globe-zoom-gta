@@ -28,6 +28,8 @@ interface Seg {
   to: Cam
   /** Last segment: lands exactly, with a small settle. */
   last: boolean
+  /** Share of the step that drifts through the hang. */
+  drift: number
 }
 
 export interface SwitchPlan {
@@ -52,6 +54,8 @@ export interface SwitchTiming {
   dropHoldMs: number
   /** Final swoop down onto the place (ms). */
   landMs: number
+  /** Slow push during hangs (share of a step). Default `DRIFT`; 0 = perfectly still. */
+  drift?: number
 }
 
 /** A leg shorter than this (ln scale) is a single jump, e.g. when a switch is interrupted. */
@@ -104,7 +108,7 @@ function stepProgress(seg: Seg, t: number): number {
   if (seg.last && seg.kind === 'drop') return land(Math.min(1, t / seg.move))
   if (seg.last) return jump(Math.min(1, t / seg.move))
   const drift = seg.hold > 0 ? easeInOut(Math.min(1, Math.max(0, t - seg.move) / seg.hold)) : 1
-  return (1 - DRIFT) * jump(Math.min(1, t / seg.move)) + DRIFT * drift
+  return (1 - seg.drift) * jump(Math.min(1, t / seg.move)) + seg.drift * drift
 }
 
 // ---- Sphere math -----------------------------------------------------------------------------
@@ -181,6 +185,7 @@ export function planSwitch(
         from: cam,
         to: next,
         last: isLast,
+        drift: timing.drift ?? DRIFT,
       }
       segs.push(seg)
       t += seg.move + seg.hold
@@ -214,6 +219,7 @@ export function planSwitch(
       from: cam,
       to: { lat: to.lat, lon: to.lon, ls: topLs },
       last: false,
+      drift: 0,
     }
     segs.push(seg)
     t += seg.move + seg.hold

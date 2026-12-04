@@ -158,8 +158,9 @@ The camera is one value (center + scale) that drives the globe and, once close e
 street map, so a switch can start anywhere, even in the middle of another switch. Every switch
 cuts up in 3 quick jumps, hangs, pans, hangs, cuts down in 3 jumps with longer hangs, and the
 last one swoops onto the place; short hops pan lower. A switch is a deliberate move: drive
-`focusId` from clicks rather than hover. With `prefers-reduced-motion` it uses a single, slower
-jump each way and no pop, blur or flash.
+`focusId` from clicks rather than hover. With `prefers-reduced-motion` (e.g. Windows "Animation
+effects" off) it keeps the 3 jumps and the pauses — quick cuts are not heavy motion — but drops
+the pop, blur, grain flicker, the drift during pauses and the final swoop (a cut instead).
 
 The street map never shows up half-loaded: when a switch starts, the tiles of every hang and of
 the landing are downloaded ahead (while the camera rises and pans), and each hang lasts until the
