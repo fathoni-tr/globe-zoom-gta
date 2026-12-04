@@ -182,11 +182,94 @@ function rumble(bus: Bus, t: number, dur: number, level: number) {
   lp.connect(amp).connect(bus.dry)
 }
 
+/**
+ * Low drone held while the camera is up high: low-passed noise plus two sub sines, breathing
+ * slowly. Returns a function that fades it out from a given time.
+ */
+function droneVoice(bus: Bus, t: number, vol: number): (at: number) => void {
+  const { ac } = bus
+  const amp = ac.createGain()
+  amp.gain.setValueAtTime(0.0001, t)
+  amp.gain.exponentialRampToValueAtTime(0.5 * vol, t + 0.4)
+  amp.connect(bus.dry)
+  const send = ac.createGain()
+  send.gain.value = 0.25
+  amp.connect(send).connect(bus.wet)
+
+  const src = ac.createBufferSource()
+  src.buffer = bus.noise
+  src.loop = true
+  const lp = ac.createBiquadFilter()
+  lp.type = 'lowpass'
+  lp.frequency.value = 150
+  lp.Q.value = 0.8
+  const noiseGain = ac.createGain()
+  noiseGain.gain.value = 1.6
+  src.connect(lp).connect(noiseGain).connect(amp)
+
+  const subs = [41, 55.3].map((f) => {
+    const o = ac.createOscillator()
+    o.type = 'sine'
+    o.frequency.value = f
+    const g = ac.createGain()
+    g.gain.value = 0.35
+    o.connect(g).connect(amp)
+    return o
+  })
+  // Slow breathing of the level.
+  const lfo = ac.createOscillator()
+  lfo.frequency.value = 0.4
+  const depth = ac.createGain()
+  depth.gain.value = 0.12 * vol
+  lfo.connect(depth).connect(amp.gain)
+
+  const sources = [src, ...subs, lfo]
+  src.start(t, Math.random())
+  subs.forEach((o) => o.start(t))
+  lfo.start(t)
+  let stopped = false
+  return (at: number) => {
+    if (stopped) return
+    stopped = true
+    amp.gain.cancelScheduledValues(at)
+    amp.gain.setTargetAtTime(0, at, 0.35)
+    depth.gain.setTargetAtTime(0, at, 0.2)
+    sources.forEach((s) => s.stop(at + 2))
+  }
+}
+
+/** Rising tonal "wooP" into the final swoop: detuned saws sweeping up through a band-pass. */
+function riser(bus: Bus, t: number, dur: number, level: number) {
+  const { ac } = bus
+  const band = ac.createBiquadFilter()
+  band.type = 'bandpass'
+  band.Q.value = 1.2
+  band.frequency.setValueAtTime(350, t)
+  band.frequency.exponentialRampToValueAtTime(2600, t + dur)
+  const amp = ac.createGain()
+  amp.gain.setValueAtTime(0.0001, t)
+  amp.gain.exponentialRampToValueAtTime(level, t + dur * 0.6)
+  amp.gain.exponentialRampToValueAtTime(0.0001, t + dur)
+  for (const k of [1, 1.5, 2.01]) {
+    const o = ac.createOscillator()
+    o.type = 'sawtooth'
+    o.frequency.setValueAtTime(150 * k, t)
+    o.frequency.exponentialRampToValueAtTime(680 * k, t + dur)
+    o.connect(band)
+    o.start(t)
+    o.stop(t + dur + 0.05)
+  }
+  band.connect(amp).connect(bus.dry)
+  const s = ac.createGain()
+  s.gain.value = 0.45
+  amp.connect(s).connect(bus.wet)
+}
+
 // ---- Voices ------------------------------------------------------------------------------------
 
 /** One zoom step: "dumm" + whoosh up (rising camera) or down (dropping camera). */
 function jumpVoice(bus: Bus, t: number, up: boolean, dur: number, vol: number, withBoom: boolean) {
-  whoosh(bus, t, dur, up ? [300, 2600] : [2600, 260], 0.32 * vol)
+  whoosh(bus, t, Math.max(0.35, dur), up ? [300, 2600] : [2600, 260], 0.32 * vol)
   if (withBoom) {
     boom(bus, t, {
       from: up ? 95 : 120,
@@ -206,8 +289,10 @@ function panVoice(bus: Bus, t: number, dur: number, vol: number) {
   whoosh(bus, t + 0.05, dur, [240, 1300, 320], 0.2 * vol, 0.4)
 }
 
-/** Landing: the deepest hit, brighter click, longer tail. */
+/** Last cut down: the deepest hit, brighter click, longer tail, and a riser into the swoop. */
 function landVoice(bus: Bus, t: number, vol: number) {
+  riser(bus, t + 0.04, 0.6, 0.16 * vol)
+  whoosh(bus, t, 0.8, [2400, 220], 0.22 * vol)
   boom(bus, t, { from: 105, to: 30, decay: 1.7, level: 1.45 * vol, send: 0.4, click: 2600 })
   // Sub layer an octave down for weight on good speakers / headphones.
   boom(bus, t, { from: 55, to: 28, decay: 1.4, level: 0.6 * vol, send: 0, click: 200 })
@@ -247,9 +332,22 @@ export function sfxPan(ms: number, volume = 0.5): void {
   play((bus, t) => panVoice(bus, t, Math.max(0.4, ms / 1000), volume))
 }
 
-/** The landing hit. */
+/** The last cut down: biggest hit + riser. */
 export function sfxLand(volume = 0.5): void {
   play((bus, t) => landVoice(bus, t, volume))
+}
+
+/** Start the altitude drone; call the returned function to fade it out. */
+export function sfxDrone(volume = 0.5): () => void {
+  let fade: ((at: number) => void) | null = null
+  let stopped = false
+  play((bus, t) => {
+    if (!stopped) fade = droneVoice(bus, t, volume)
+  })
+  return () => {
+    stopped = true
+    if (fade && live) fade(live.ac.currentTime)
+  }
 }
 
 // ---- Offline preview (tests / listening outside a browser session) -----------------------------
@@ -261,11 +359,13 @@ export type SfxPreview = 'jump-up' | 'jump-down' | 'pan' | 'land' | 'switch'
  * timings) into an AudioBuffer with an OfflineAudioContext.
  */
 export function renderSfx(kind: SfxPreview, volume = 0.5, sampleRate = 44100): Promise<AudioBuffer> {
-  const seconds = kind === 'switch' ? 9.5 : 3
+  const seconds = kind === 'switch' ? 10 : 3
   const ac = new OfflineAudioContext(2, Math.floor(sampleRate * seconds), sampleRate)
   const bus = createBus(ac, ac.destination)
-  const step = 0.45
-  const hold = 0.55
+  // Default timings (see GlobeZoomSwitchOptions).
+  const step = 0.17
+  const hold = 0.48
+  const dropHold = 1.1
   const t0 = 0.05
   if (kind === 'jump-up') jumpVoice(bus, t0, true, step, volume, true)
   if (kind === 'jump-down') jumpVoice(bus, t0, false, step, volume, true)
@@ -273,18 +373,19 @@ export function renderSfx(kind: SfxPreview, volume = 0.5, sampleRate = 44100): P
   if (kind === 'land') landVoice(bus, t0, volume)
   if (kind === 'switch') {
     let t = t0
+    const fade = droneVoice(bus, t, volume)
     for (let i = 0; i < 3; i++) {
       jumpVoice(bus, t, true, step, volume, true)
       t += step + hold
     }
     panVoice(bus, t, 1.4, volume)
     t += 1.4 + hold
-    for (let i = 0; i < 3; i++) {
-      const last = i === 2
-      jumpVoice(bus, t, false, step, volume, !last)
-      if (last) landVoice(bus, t + step * 0.45, volume)
-      t += step + hold
+    fade(t)
+    for (let i = 0; i < 2; i++) {
+      jumpVoice(bus, t, false, step, volume, true)
+      t += step + dropHold
     }
+    landVoice(bus, t, volume)
   }
   return ac.startRendering()
 }
