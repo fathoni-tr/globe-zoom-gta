@@ -572,9 +572,9 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     applyFx(dt, vz, vp, tinting)
     applyShake(dt)
     driveLens(t, target)
-    // Ambient: during every switch (zoom out, pan, zoom in) and while parked on a place; silent
-    // once the camera is back on the globe.
-    syncAmbient(o.switchOpts.sound && (!!sw || !!target))
+    // Ambient: only while a switch runs (zoom out, pan, zoom in); silent once the camera has
+    // stopped, fully zoomed in on a place or back on the globe.
+    syncAmbient(o.switchOpts.sound && !!sw)
   }
 
   /** The ambient drone (null = silent). */
