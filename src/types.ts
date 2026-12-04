@@ -108,8 +108,8 @@ export interface GlobeZoomSwitchOptions {
   /**
    * Synthesized cinematic sound (WebAudio, after a user gesture): a sub-bass "dumm" + whoosh on
    * every cut, a low rumble (no hit) under the pan, the deepest hit with a riser into the final
-   * swoop, and an ambient low drone during every switch and while parked on a place (silent
-   * once back on the globe). Default `false`.
+   * swoop, and a quiet ambient drone only while a switch runs (silent once the camera stops,
+   * on a place or on the globe). Default `false`.
    */
   sound?: boolean
   /** Sound volume 0..1. Default 0.5. */

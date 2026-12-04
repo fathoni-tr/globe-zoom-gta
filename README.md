@@ -15,8 +15,8 @@ https://github.com/user-attachments/assets/a0f71d5a-800d-45dd-8664-d77d6e8bf91f
   blur, a jolt); the image is graded cool teal on the way up and takes the destination marker's
   color on the way down (like GTA's character colors), with blurred edges and a light film
   grain. Optional cinematic sound: a sub-bass "dumm" on every jump, a low rumble under the pan,
-  a riser into the final swoop, and an ambient drone during the switch and while parked on a
-  place (silent once back on the globe).
+  a riser into the final swoop, and a quiet ambient drone only while the switch runs (silent
+  once the camera stops).
 - **Smooth** (default): the globe rotates the marker to the center and zooms in at a constant
   speed; right before the zoom ends, the street map appears at exactly the same center and scale
   and keeps zooming down to street level. Clearing the focus reverses it.
@@ -181,7 +181,7 @@ streams the world in during a switch.
 | `landMs` | `850` | Final swoop down onto the place. |
 | `maxWaitMs` | `2500` | Longest extra hang while the map is still loading; `0` never waits. |
 | `effects` | `true` | GTA-style look while switching: pop on every cut (chromatic aberration, brightness, blur), split-tone grade (teal → cream going up, destination marker color coming down), blurred edges, light film grain, motion blur (no vignette). Fades back to normal after landing. |
-| `sound` | `false` | Synthesized cinematic sound (WebAudio, no files; plays after a user gesture): sub-bass "dumm" + whoosh on every cut, low rumble (no hit) under the pan, deepest hit + riser into the final swoop, ambient drone during the switch and while parked on a place (silent back on the globe); through a small reverb and a compressor. |
+| `sound` | `false` | Synthesized cinematic sound (WebAudio, no files; plays after a user gesture): sub-bass "dumm" + whoosh on every cut, low rumble (no hit) under the pan, deepest hit + riser into the final swoop, quiet ambient drone only while the switch runs (silent once the camera stops); through a small reverb and a compressor. |
 | `volume` | `0.5` | Sound volume, 0..1. |
 
 `view().switching` tells whether a switch is running.
