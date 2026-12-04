@@ -1,8 +1,10 @@
-// Synthesized sound design for the switch transition (WebAudio, no audio files):
-// - every jump: a cinematic sub-bass "dumm" (pitch-dropping sine + saturated harmonics, so it
-//   also reads on laptop speakers that cannot play 40 Hz) with a click transient and a whoosh;
-// - the pan: a bigger boom, a low rumble swelling under it, and a long swoosh;
-// - the landing: the deepest boom with a reverb tail.
+// Synthesized sound design for the switch transition (WebAudio, no audio files), tuned against
+// a reference GTA V switch (dominant 45–50 Hz, pitch snapping ~95 → 45 Hz in ~60 ms, little
+// energy above 250 Hz):
+// - every jump: a dark sub "dumm" with a low thud and a dark whoosh;
+// - while up high: a low drone (45 / 49.5 Hz + low noise) that fades once the camera drops;
+// - the pan: a longer sub hit and a low rumble under it;
+// - the last drop: the biggest hit, a riser into the swoop and a sub tail under the glide.
 // Everything runs through a small reverb and a compressor so it sounds dense but never clips.
 // Browsers only start audio after a user gesture; until then the calls are silent no-ops.
 
@@ -54,11 +56,12 @@ function saturation(amount: number): Float32Array<ArrayBuffer> {
 
 function createBus(ac: BaseAudioContext, destination: AudioNode): Bus {
   const comp = ac.createDynamicsCompressor()
-  comp.threshold.value = -16
-  comp.knee.value = 8
-  comp.ratio.value = 4
+  // Gentle glue only: heavy compression smears the hits' fast decay.
+  comp.threshold.value = -10
+  comp.knee.value = 6
+  comp.ratio.value = 3
   comp.attack.value = 0.003
-  comp.release.value = 0.25
+  comp.release.value = 0.12
   const master = ac.createGain()
   master.gain.value = 0.9
   comp.connect(master).connect(destination)
@@ -77,60 +80,97 @@ function env(g: AudioParam, t: number, peak: number, attack: number, end: number
 }
 
 interface BoomOptions {
-  /** Start / end pitch (Hz). */
+  /** Start pitch, and the sub it snaps down to (Hz). */
   from: number
   to: number
-  /** Decay (s). */
+  /** Time of the pitch snap (s): ~60 ms, a kick-like drop rather than a slow "dooww". */
+  glide?: number
+  /** Total decay (s). */
   decay: number
   level: number
   /** Reverb send. */
   send: number
-  /** Brightness of the click transient (low-pass Hz). */
-  click: number
+  /** Low "thud" transient brightness (low-pass Hz). Kept dark, as in GTA. */
+  thud: number
 }
 
-/** The "dumm": pitch-dropping sub + an octave above, saturated, with a click on top. */
+/**
+ * The GTA "dumm", measured from the reference: a sine snapping from ~95 Hz down to ~46 Hz in
+ * ~60 ms, then a sub that holds and fades (-6 dB after ~70 ms, -20 dB around 0.45 s). Dark:
+ * gentle saturation only (a few harmonics so small speakers still hear it) and a low thud
+ * instead of a bright click.
+ */
 function boom(bus: Bus, t: number, o: BoomOptions) {
   const { ac } = bus
+  const glide = o.glide ?? 0.06
   const sub = ac.createOscillator()
   sub.type = 'sine'
   sub.frequency.setValueAtTime(o.from, t)
-  sub.frequency.exponentialRampToValueAtTime(o.to, t + o.decay * 0.55)
-  const oct = ac.createOscillator()
-  oct.type = 'triangle'
-  oct.frequency.setValueAtTime(o.from * 2, t)
-  oct.frequency.exponentialRampToValueAtTime(o.to * 2, t + o.decay * 0.4)
-  const octGain = ac.createGain()
-  octGain.gain.value = 0.35
+  sub.frequency.exponentialRampToValueAtTime(o.to, t + glide)
+  sub.frequency.exponentialRampToValueAtTime(o.to * 0.9, t + o.decay)
   const shaper = ac.createWaveShaper()
-  shaper.curve = saturation(2.4)
+  shaper.curve = saturation(1.3)
   shaper.oversample = '2x'
+  const tone = ac.createBiquadFilter()
+  tone.type = 'lowpass'
+  tone.frequency.value = 220
+  tone.Q.value = 0.5
   const amp = ac.createGain()
-  env(amp.gain, t, o.level, 0.006, o.decay)
-  sub.connect(shaper)
-  oct.connect(octGain).connect(shaper)
-  shaper.connect(amp)
+  amp.gain.setValueAtTime(0.0001, t)
+  amp.gain.exponentialRampToValueAtTime(o.level, t + 0.004)
+  // Tight: -6 dB within ~60 ms (a punchy "dum"), then the sub tail.
+  amp.gain.exponentialRampToValueAtTime(o.level * 0.4, t + 0.06)
+  amp.gain.exponentialRampToValueAtTime(o.level * 0.1, t + o.decay * 0.5)
+  amp.gain.exponentialRampToValueAtTime(0.0001, t + o.decay)
+  sub.connect(shaper).connect(tone).connect(amp)
   amp.connect(bus.dry)
   const send = ac.createGain()
   send.gain.value = o.send
   amp.connect(send).connect(bus.wet)
 
-  // Click: a few ms of low-passed noise, gives the hit its attack.
-  const click = ac.createBufferSource()
-  click.buffer = bus.noise
+  // Thud: a few ms of dark noise for the attack (no bright click).
+  const thud = ac.createBufferSource()
+  thud.buffer = bus.noise
   const lp = ac.createBiquadFilter()
   lp.type = 'lowpass'
-  lp.frequency.value = o.click
-  const clickAmp = ac.createGain()
-  env(clickAmp.gain, t, o.level * 0.55, 0.002, 0.05)
-  click.connect(lp).connect(clickAmp).connect(bus.dry)
+  lp.frequency.value = o.thud
+  const thudAmp = ac.createGain()
+  env(thudAmp.gain, t, o.level * 0.3, 0.002, 0.04)
+  thud.connect(lp).connect(thudAmp).connect(bus.dry)
 
   sub.start(t)
-  oct.start(t)
-  click.start(t, Math.random())
+  thud.start(t, Math.random())
   sub.stop(t + o.decay + 0.05)
-  oct.stop(t + o.decay + 0.05)
-  click.stop(t + 0.08)
+  thud.stop(t + 0.06)
+}
+
+/** Sub tail under the final swoop: low noise + 46 Hz swelling then fading over `dur`. */
+function subTail(bus: Bus, t: number, dur: number, level: number) {
+  const { ac } = bus
+  const amp = ac.createGain()
+  amp.gain.setValueAtTime(0.0001, t)
+  amp.gain.exponentialRampToValueAtTime(level, t + dur * 0.25)
+  amp.gain.exponentialRampToValueAtTime(0.0001, t + dur)
+  amp.connect(bus.dry)
+  const src = ac.createBufferSource()
+  src.buffer = bus.noise
+  src.loop = true
+  const lp = ac.createBiquadFilter()
+  lp.type = 'lowpass'
+  lp.frequency.value = 120
+  const ng = ac.createGain()
+  ng.gain.value = 1.4
+  src.connect(lp).connect(ng).connect(amp)
+  const o = ac.createOscillator()
+  o.type = 'sine'
+  o.frequency.value = 46
+  const og = ac.createGain()
+  og.gain.value = 0.4
+  o.connect(og).connect(amp)
+  src.start(t, Math.random())
+  o.start(t)
+  src.stop(t + dur + 0.05)
+  o.stop(t + dur + 0.05)
 }
 
 /** Band-passed noise sweeping through `freqs` over `dur`. */
@@ -164,14 +204,14 @@ function rumble(bus: Bus, t: number, dur: number, level: number) {
   const lp = ac.createBiquadFilter()
   lp.type = 'lowpass'
   lp.Q.value = 2
-  lp.frequency.setValueAtTime(110, t)
-  lp.frequency.exponentialRampToValueAtTime(380, t + dur * 0.5)
-  lp.frequency.exponentialRampToValueAtTime(110, t + dur)
+  lp.frequency.setValueAtTime(100, t)
+  lp.frequency.exponentialRampToValueAtTime(240, t + dur * 0.5)
+  lp.frequency.exponentialRampToValueAtTime(100, t + dur)
   const amp = ac.createGain()
   amp.gain.setValueAtTime(0.0001, t)
   amp.gain.exponentialRampToValueAtTime(level, t + dur * 0.5)
   amp.gain.exponentialRampToValueAtTime(0.0001, t + dur)
-  for (const f of [49, 49.6, 98.4]) {
+  for (const f of [45, 45.5, 90.6]) {
     const o = ac.createOscillator()
     o.type = 'sawtooth'
     o.frequency.value = f
@@ -201,13 +241,14 @@ function droneVoice(bus: Bus, t: number, vol: number): (at: number) => void {
   src.loop = true
   const lp = ac.createBiquadFilter()
   lp.type = 'lowpass'
-  lp.frequency.value = 150
+  lp.frequency.value = 170
   lp.Q.value = 0.8
   const noiseGain = ac.createGain()
   noiseGain.gain.value = 1.6
   src.connect(lp).connect(noiseGain).connect(amp)
 
-  const subs = [41, 55.3].map((f) => {
+  // 45 / 49.5 Hz, as measured in the reference: the close pair beats slowly (a living drone).
+  const subs = [45, 49.5].map((f) => {
     const o = ac.createOscillator()
     o.type = 'sine'
     o.frequency.value = f
@@ -267,35 +308,32 @@ function riser(bus: Bus, t: number, dur: number, level: number) {
 
 // ---- Voices ------------------------------------------------------------------------------------
 
-/** One zoom step: "dumm" + whoosh up (rising camera) or down (dropping camera). */
+/** Dark air movement of a jump (the reference has almost nothing above ~600 Hz). */
+function jumpWhoosh(bus: Bus, t: number, dur: number, up: boolean, vol: number) {
+  whoosh(bus, t, Math.max(0.35, dur), up ? [200, 1100] : [1100, 180], 0.14 * vol, 0.2)
+}
+
+/** One zoom step: the sub "dumm" (+ a dark whoosh). */
 function jumpVoice(bus: Bus, t: number, up: boolean, dur: number, vol: number, withBoom: boolean, withWhoosh = true) {
-  if (withWhoosh) whoosh(bus, t, Math.max(0.35, dur), up ? [300, 2600] : [2600, 260], 0.32 * vol)
+  if (withWhoosh) jumpWhoosh(bus, t, dur, up, vol)
   if (withBoom) {
-    boom(bus, t, {
-      from: up ? 95 : 120,
-      to: up ? 46 : 40,
-      decay: 0.85,
-      level: 0.95 * vol,
-      send: 0.22,
-      click: 1400,
-    })
+    boom(bus, t, { from: up ? 85 : 95, to: 46, decay: 0.75, level: 1.0 * vol, send: 0.12, thud: 220 })
   }
 }
 
-/** Moving to the new place: a bigger boom, a rumble under the pan and a long swoosh. */
+/** Moving to the new place: a longer sub hit, a low rumble under the pan, a dark swoosh. */
 function panVoice(bus: Bus, t: number, dur: number, vol: number) {
-  boom(bus, t, { from: 85, to: 31, decay: 1.4, level: 1.0 * vol, send: 0.32, click: 900 })
-  rumble(bus, t, dur, 0.22 * vol)
-  whoosh(bus, t + 0.05, dur, [240, 1300, 320], 0.2 * vol, 0.4)
+  boom(bus, t, { from: 90, to: 44, glide: 0.07, decay: 1.1, level: 1.05 * vol, send: 0.18, thud: 200 })
+  rumble(bus, t, dur, 0.18 * vol)
+  whoosh(bus, t + 0.05, dur, [180, 800, 220], 0.1 * vol, 0.3)
 }
 
-/** Last cut down: the deepest hit, brighter click, longer tail, and a riser into the swoop. */
+/** Last drop: the biggest sub hit, a riser into the swoop, and a sub tail under the glide. */
 function landVoice(bus: Bus, t: number, vol: number) {
-  riser(bus, t + 0.04, 0.6, 0.16 * vol)
-  whoosh(bus, t, 0.8, [2400, 220], 0.22 * vol)
-  boom(bus, t, { from: 105, to: 30, decay: 1.7, level: 1.45 * vol, send: 0.4, click: 2600 })
-  // Sub layer an octave down for weight on good speakers / headphones.
-  boom(bus, t, { from: 55, to: 28, decay: 1.4, level: 0.6 * vol, send: 0, click: 200 })
+  riser(bus, t + 0.04, 0.6, 0.12 * vol)
+  jumpWhoosh(bus, t, 0.8, false, vol)
+  boom(bus, t, { from: 95, to: 45, decay: 1.0, level: 1.3 * vol, send: 0.2, thud: 240 })
+  subTail(bus, t + 0.05, 2.2, 0.32 * vol)
 }
 
 // ---- Live playback -----------------------------------------------------------------------------
@@ -329,7 +367,7 @@ function play(fn: (bus: Bus, t: number) => void, delayMs = 0) {
 export function sfxJump(up: boolean, ms: number, volume = 0.5, withBoom = true, delayMs = 0): void {
   const lead = Math.min(delayMs, 180)
   play((bus, t) => {
-    whoosh(bus, t, Math.max(0.35, ms / 1000), up ? [300, 2600] : [2600, 260], 0.32 * volume)
+    jumpWhoosh(bus, t, ms / 1000, up, volume)
     if (withBoom) jumpVoice(bus, t + lead / 1000, up, Math.max(0.2, ms / 1000), volume, true, false)
   }, delayMs - lead)
 }
@@ -384,7 +422,7 @@ export function renderSfx(kind: SfxPreview, volume = 0.5, sampleRate = 44100): P
     let t = t0
     const fade = droneVoice(bus, t, volume)
     for (let i = 0; i < 3; i++) {
-      whoosh(bus, t + hit - 0.18, Math.max(0.35, step), [300, 2600], 0.32 * volume)
+      jumpWhoosh(bus, t + hit - 0.18, step, true, volume)
       jumpVoice(bus, t + hit, true, step, volume, true, false)
       t += step + (i === 2 ? topHold : hold)
     }
@@ -392,7 +430,7 @@ export function renderSfx(kind: SfxPreview, volume = 0.5, sampleRate = 44100): P
     t += 1.4 + hold
     fade(t)
     for (let i = 0; i < 2; i++) {
-      whoosh(bus, t + hit - 0.18, Math.max(0.35, step), [2600, 260], 0.32 * volume)
+      jumpWhoosh(bus, t + hit - 0.18, step, false, volume)
       jumpVoice(bus, t + hit, false, step, volume, true, false)
       t += step + dropHold
     }
