@@ -93,7 +93,10 @@ export interface GlobeZoomSwitchOptions {
    * edges, film grain, motion blur and a flash on every jump. Default `true`.
    */
   effects?: boolean
-  /** Synthesized whoosh / landing sounds (WebAudio, after a user gesture). Default `false`. */
+  /**
+   * Synthesized cinematic sound (WebAudio, after a user gesture): a sub-bass "dumm" + whoosh on
+   * every jump, a bigger hit with a rumble under the pan, and a deep landing hit. Default `false`.
+   */
   sound?: boolean
   /** Sound volume 0..1. Default 0.5. */
   volume?: number

@@ -15,7 +15,7 @@ import {
 import { fibonacciCap } from './land'
 import { createLens, type Lens, type LensMarker } from './lens'
 import { createSwitchFx, type SwitchFx } from './grade'
-import { thump, whoosh } from './sfx'
+import { sfxJump, sfxLand, sfxPan } from './sfx'
 import { injectStyles } from './styles'
 import { angleBetween, planSwitch, samplePlan, segmentAt, type Cam, type SwitchPlan } from './switch'
 import type { GlobeView, GlobeZoom, GlobeZoomMarker, GlobeZoomOptions } from './types'
@@ -443,8 +443,9 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     const s = o.switchOpts
     if (seg.kind !== 'pan') flash = 1
     if (s.sound) {
-      if (seg.kind === 'pan') whoosh(true, seg.move, s.volume * 0.35)
-      else whoosh(seg.kind === 'rise', seg.move, s.volume)
+      if (seg.kind === 'pan') sfxPan(seg.move, s.volume)
+      // The final drop keeps only its whoosh: the landing hit is the big "dumm".
+      else sfxJump(seg.kind === 'rise', seg.move, s.volume, !(seg.last && seg.kind === 'drop'))
     }
   }
 
@@ -480,7 +481,7 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       if (seg?.last && seg.kind === 'drop' && !sw.thumped && local - seg.t0 > seg.move * 0.45) {
         sw.thumped = true
         flash = Math.max(flash, 0.55)
-        if (o.switchOpts.sound) thump(o.switchOpts.volume)
+        if (o.switchOpts.sound) sfxLand(o.switchOpts.volume)
       }
       setCam(sample.cam)
       dirty = true

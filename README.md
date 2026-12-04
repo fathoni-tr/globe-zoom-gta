@@ -10,7 +10,8 @@
   steps, hangs, pans across the globe at altitude, then drops onto the new place in 3 steps, from
   the dotted globe down to a [MapLibre](https://maplibre.org) street map. GTA-style grade while
   switching (teal shadows, cream highlights, heavy vignette, blurred edges, film grain), motion
-  blur and a flash on every jump, plus optional synthesized whoosh / landing sounds.
+  blur and a flash on every jump, plus optional cinematic sound: a sub-bass "dumm" on every jump,
+  a bigger hit and rumble on the pan, and a deep landing hit.
 - **Smooth** (default): the globe rotates the marker to the center and zooms in at a constant
   speed; right before the zoom ends, the street map appears at exactly the same center and scale
   and keeps zooming down to street level. Clearing the focus reverses it.
@@ -168,7 +169,7 @@ streams the world in during a switch.
 | `stepMs` / `holdMs` | `450` / `550` | Duration of one jump / hang between jumps (and before / after the pan). |
 | `maxWaitMs` | `2500` | Longest extra hang while the map is still loading; `0` never waits. |
 | `effects` | `true` | GTA-style look while switching: teal → cream split-tone, heavy vignette, blurred edges, film grain, motion blur and a flash on every jump. Fades back to normal after landing. |
-| `sound` | `false` | Synthesized whoosh / landing thump (WebAudio, plays after a user gesture). |
+| `sound` | `false` | Synthesized cinematic sound (WebAudio, no files; plays after a user gesture): sub-bass "dumm" + whoosh on every jump, bigger hit + rumble on the pan, deep landing hit, through a small reverb and a compressor. |
 | `volume` | `0.5` | Sound volume, 0..1. |
 
 `view().switching` tells whether a switch is running.
