@@ -2,8 +2,8 @@
 // a reference GTA V switch (dominant 45–50 Hz, pitch snapping ~95 → 45 Hz in ~60 ms, little
 // energy above 250 Hz):
 // - every jump: a dark sub "dumm" with a low thud and a dark whoosh;
-// - ambient: a low drone (45 / 49.5 Hz + low noise) under the whole switch and while parked on a
-//   place; it only fades once the camera is back on the globe (silent there);
+// - ambient: a quiet low drone (45 / 49.5 Hz + low noise) only while a switch runs (zoom out,
+//   pan, zoom in); it fades as soon as the camera stops (on a place or back on the globe);
 // - the pan: no hit, only a low rumble and a dark swoosh under it;
 // - the last drop: the biggest hit, a riser into the swoop and a sub tail under the glide.
 // Everything runs through a small reverb, a compressor and a limiter with makeup gain: loud and
@@ -265,6 +265,9 @@ function rumble(bus: Bus, t: number, dur: number, level: number) {
   lp.connect(amp).connect(bus.dry)
 }
 
+/** Peak of the ambient drone (before volume). */
+const DRONE_LEVEL = 0.18
+
 interface DroneVoice {
   /** Fade out from time `at`. */
   fade: (at: number) => void
@@ -279,7 +282,8 @@ function droneVoice(bus: Bus, t: number, vol: number): DroneVoice {
   const { ac } = bus
   const amp = ac.createGain()
   amp.gain.setValueAtTime(0.0001, t)
-  amp.gain.exponentialRampToValueAtTime(0.5, t + 0.4)
+  // Quiet bed under the hits (≈ -9 dB below the old altitude drone).
+  amp.gain.exponentialRampToValueAtTime(DRONE_LEVEL, t + 0.4)
   // Volume after the envelope, so it can follow the volume option while the drone holds.
   const level = ac.createGain()
   level.gain.value = vol
@@ -313,7 +317,7 @@ function droneVoice(bus: Bus, t: number, vol: number): DroneVoice {
   const lfo = ac.createOscillator()
   lfo.frequency.value = 0.4
   const depth = ac.createGain()
-  depth.gain.value = 0.12
+  depth.gain.value = DRONE_LEVEL * 0.24
   lfo.connect(depth).connect(amp.gain)
 
   const sources = [src, ...subs, lfo]
@@ -326,9 +330,10 @@ function droneVoice(bus: Bus, t: number, vol: number): DroneVoice {
       if (stopped) return
       stopped = true
       amp.gain.cancelScheduledValues(at)
-      amp.gain.setTargetAtTime(0, at, 0.35)
-      depth.gain.setTargetAtTime(0, at, 0.2)
-      sources.forEach((s) => s.stop(at + 2))
+      // Short fade (gone in ~0.6 s) so it ends with the camera, no lingering hum.
+      amp.gain.setTargetAtTime(0, at, 0.12)
+      depth.gain.setTargetAtTime(0, at, 0.08)
+      sources.forEach((s) => s.stop(at + 0.8))
     },
     setVolume(v) {
       if (!stopped) level.gain.setTargetAtTime(v, ac.currentTime, 0.1)
@@ -389,7 +394,8 @@ function landVoice(bus: Bus, t: number, vol: number) {
   riser(bus, t + 0.04, 0.6, 0.12 * vol)
   jumpWhoosh(bus, t, 0.8, false, vol)
   boom(bus, t, { from: 95, to: 45, decay: 1.0, level: 1.3 * vol, send: 0.2, thud: 900 })
-  subTail(bus, t + 0.05, 2.2, 0.32 * vol)
+  // Ends with the swoop (~0.85 s): no hum left once the camera has landed.
+  subTail(bus, t + 0.05, 0.9, 0.32 * vol)
 }
 
 // ---- Live playback -----------------------------------------------------------------------------
@@ -523,8 +529,8 @@ export function renderSfx(kind: SfxPreview, volume = 0.5, sampleRate = 44100): P
   if (kind === 'land') landVoice(bus, t0, volume)
   if (kind === 'switch') {
     let t = t0
-    // Ambient drone under the whole switch, still holding after the landing (parked on a place).
-    droneVoice(bus, t, volume)
+    // Ambient drone under the whole switch only; it stops once the camera has landed.
+    const drone = droneVoice(bus, t, volume)
     for (let i = 0; i < 3; i++) {
       jumpWhoosh(bus, t + hit - 0.18, step, true, volume)
       jumpVoice(bus, t + hit, true, step, volume, true, false)
@@ -538,6 +544,7 @@ export function renderSfx(kind: SfxPreview, volume = 0.5, sampleRate = 44100): P
       t += step + dropHold
     }
     landVoice(bus, t + 0.85 * 0.25, volume)
+    drone.fade(t + 0.85)
   }
   return ac.startRendering()
 }
