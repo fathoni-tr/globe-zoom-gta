@@ -13,7 +13,7 @@ import {
   shortestAngle,
 } from './geo'
 import { fibonacciCap } from './land'
-import { createLens, type Lens, type LensMarker } from './lens'
+import { createLens, type Lens, type LensMarker, type LensView } from './lens'
 import { createSwitchFx, type SwitchFx } from './grade'
 import { sfxDrone, sfxJump, sfxLand, sfxPan } from './sfx'
 import { injectStyles } from './styles'
@@ -364,6 +364,7 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
   let flash = 0
   let blurPx = 0
   let shownFilter = ''
+  let shownClip = ''
   /** Destination tint (like GTA's character color) and how much of it is applied. */
   let tintRgb: RGB = [0.19, 0.82, 0.35]
   let tintMix = 0
@@ -409,6 +410,22 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     canvas.style.transform = transform
     const lensEl = root.querySelector<HTMLElement>('.gz-lens')
     if (lensEl) lensEl.style.transform = transform
+  }
+
+  /**
+   * Street-map view a segment ends on, for the back map to draw ahead (null when the whole
+   * segment is on the globe). A jump that leaves the map range ends at the handoff view, the
+   * widest one the map shows.
+   */
+  function stopView(seg: SwitchPlan['segs'][number] | undefined): LensView | null {
+    if (!seg) return null
+    const s = Math.exp(seg.to.ls)
+    if (Math.max(s, Math.exp(seg.from.ls)) < o.focusScale) return null
+    return {
+      lat: seg.to.lat,
+      lon: seg.to.lon,
+      zoom: mapZoomForScale(seg.to.lat, Math.max(s, o.focusScale), size),
+    }
   }
 
   /** ln(scale) where a switch onto `m` ends: street level once the map is ready. */
@@ -457,7 +474,8 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       toId: target?.id ?? null,
       drone: null,
       fetched: [],
-      passed: 0,
+      // -1: the very first jump is gated too (its stop must be drawn before it starts).
+      passed: -1,
       waited: 0,
       popAt: null,
     }
@@ -484,17 +502,16 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
 
   /**
    * May segment `i` start? Like GTA streaming the world in during a switch, the camera keeps
-   * hanging until the map it will show is ready: the current view fully drawn and the next
-   * view's tiles downloaded.
+   * hanging until the map it will show is ready: the current view fully drawn, and the view
+   * the jump ends on drawn ahead by the back map (so a zoom out never shows an empty map and
+   * every stop appears complete).
    */
   function gateOpen(running: Running, i: number): boolean {
     if (!lens?.ready()) return true
     if (running.fetched[i] === false) return false
     if (zoom >= o.focusScale && !lens.tilesLoaded()) return false
-    // Last drop: only once the landing view is fully drawn (standby map), so it never lands on
-    // an empty street map.
-    const seg = running.plan.segs[i]
-    if (seg?.last && seg.kind === 'drop' && !lens.landingLoaded()) return false
+    const stop = stopView(running.plan.segs[i])
+    if (stop && !lens.isDrawn(stop)) return false
     return true
   }
 
@@ -544,7 +561,12 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       }
       const sample = samplePlan(sw.plan, local)
       // A slow frame can skip a whole (short) cut, even the last one: still fire each, in order.
-      const reached = sample.done ? sw.plan.segs.length - 1 : sample.index
+      // A segment held at its gate (clock frozen just before it) has not started yet.
+      const reached = sample.done
+        ? sw.plan.segs.length - 1
+        : local >= (sw.plan.segs[sample.index]?.t0 ?? 0)
+          ? sample.index
+          : sample.index - 1
       if (reached > sw.index) {
         for (let i = sw.index + 1; i <= reached; i++) {
           sw.index = i
@@ -602,6 +624,15 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
     }
     tintMix += ((tinting ? 1 : 0) - tintMix) * (1 - Math.exp(-dt * (tinting ? 2.5 : 4)))
     const filter = fx.update(mood, flash, blurPx, tintRgb, tintMix, moving)
+    // Keep the vignette, grain and flash on the globe / map only: at globe level the sphere is
+    // smaller than its box, and darkening the empty space around it reads as a black halo.
+    // Radius = the sphere's (cobe: 40 % of the side per unit of scale), at most the box.
+    const r = Math.round(Math.min(0.4 * zoom * size + 2, size / 2))
+    const clip = `circle(${r}px at 50% 50%)`
+    if (clip !== shownClip) {
+      shownClip = clip
+      fx.el.style.clipPath = clip
+    }
     if (filter !== shownFilter) {
       shownFilter = filter
       root.style.filter = filter
@@ -625,15 +656,18 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       const dest = sw?.toId ? o.markers.find((m) => m.id === sw!.toId) : target
       if (dest) view = { lat: dest.lat, lon: dest.lon, zoom: mapZoomForScale(dest.lat, o.focusScale, size) }
     }
-    // Landing of the running switch (or the current view once parked), drawn ahead by the
-    // standby map.
-    let landing: { lat: number; lon: number; zoom: number } | null = null
-    const end = sw ? (sw.toId ? sw.plan.end : null) : target ? { lat: c.lat, lon: c.lon, ls: Math.log(zoom) } : null
-    if (end && Math.exp(end.ls) >= o.focusScale) {
-      landing = { lat: end.lat, lon: end.lon, zoom: mapZoomForScale(end.lat, Math.exp(end.ls), size) }
+    // Next stop, drawn ahead by the back map: the end of the jump in progress, or during a
+    // pause, the end of the coming one.
+    let next: LensView | null = null
+    if (sw) {
+      const local = t - sw.t0
+      const i = Math.max(0, sw.index)
+      const seg = sw.plan.segs[i]
+      const moving = !!seg && (sw.index < 0 || local < seg.t0 + seg.move)
+      next = stopView(moving ? seg : sw.plan.segs[i + 1])
     }
     lensId = visible ? id : null
-    lens.drive({ id, visible, arrived: visible && !sw && !!target, view, landing })
+    lens.drive({ id, visible, arrived: visible && !sw && !!target, view, next })
   }
 
   // ---- Setup -------------------------------------------------------------------------------

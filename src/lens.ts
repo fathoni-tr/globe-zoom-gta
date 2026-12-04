@@ -60,8 +60,8 @@ export interface LensDrive {
   arrived: boolean
   /** Map camera (also used while hidden, to preload tiles). */
   view: { lat: number; lon: number; zoom: number } | null
-  /** Where the camera will land: drawn in advance by a hidden standby map. */
-  landing?: { lat: number; lon: number; zoom: number } | null
+  /** Next stop of the switch: drawn in advance by the back map, which then takes over. */
+  next?: { lat: number; lon: number; zoom: number } | null
 }
 
 export interface LensView {
@@ -75,8 +75,8 @@ export interface Lens {
   ready(): boolean
   /** Every tile of the current view is loaded and drawn. */
   tilesLoaded(): boolean
-  /** The landing view (`drive({ landing })`) is fully drawn, ready to take over. */
-  landingLoaded(): boolean
+  /** `view` is fully drawn by one of the maps, ready to be shown at once. */
+  isDrawn(view: LensView): boolean
   /**
    * Download the tiles of upcoming views into the HTTP cache, so they draw at once when the
    * camera gets there. Resolves when all of them are done (or failed).
@@ -341,28 +341,38 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
     return Promise.all(jobs).then(() => {})
   }
 
-  // ---- Driven mode: a visible map + a hidden standby map waiting at the landing ------------
-  // MapLibre only starts parsing and drawing the tiles of a view once the camera is there, so
-  // a fast drop lands on an empty map. The standby map sits at the landing view in advance,
-  // fully drawn, and becomes the visible map the moment the camera lands on that same view.
+  // ---- Driven mode: two maps, ping-pong ----------------------------------------------------
+  // MapLibre only parses and draws a view's tiles once the camera is there: jumping 4 zoom
+  // levels out at once shows an empty (dark) map until they arrive. So a second, "back" map
+  // always waits, fully drawn, at the next stop of the switch, and takes over:
+  // - zooming out: as soon as the front runs out of drawn area (0.3 level beyond the view it
+  //   last finished drawing). The back, drawn at the wider view ahead, covers every view on
+  //   the way (vector tiles overzoom without gaps);
+  // - zooming in or panning: on arrival, when both show the same view.
+  // The back map sits behind the front (and is nearly transparent) rather than hidden, so the
+  // browser keeps presenting its canvas and the takeover never shows a blank frame.
   let standby: MapLibreMap | null = null
   let standbyReady = false
   /** View each map was last moved to. */
-  const viewKey = new WeakMap<MapLibreMap, string>()
-  /** View the standby map finished drawing (its last `idle`). */
-  let standbyIdleKey = ''
-  let landingKey = ''
-  /** Landing the maps were already swapped for. */
-  let swappedKey = ''
+  const viewOf = new WeakMap<MapLibreMap, LensView>()
+  /** View each map last finished drawing (its last `idle`). */
+  const idleOf = new WeakMap<MapLibreMap, LensView>()
 
   const normLon = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180
   const keyOf = (v: LensView) => `${v.lat.toFixed(5)},${normLon(v.lon).toFixed(5)},${v.zoom.toFixed(3)}`
 
   function jump(m: MapLibreMap, v: LensView) {
-    const key = keyOf(v)
-    if (viewKey.get(m) === key) return
-    viewKey.set(m, key)
+    const at = viewOf.get(m)
+    if (at && keyOf(at) === keyOf(v)) return
+    viewOf.set(m, { ...v })
     m.jumpTo({ center: [normLon(v.lon), v.lat], zoom: Math.max(0, v.zoom) })
+  }
+
+  /** `m` has finished drawing the view it is at. */
+  function drawn(m: MapLibreMap): boolean {
+    const at = viewOf.get(m)
+    const idle = idleOf.get(m)
+    return !!at && !!idle && keyOf(at) === keyOf(idle)
   }
 
   function swap() {
@@ -372,48 +382,31 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
     map = next
     map.getContainer().classList.remove('gz-standby')
     standby.getContainer().classList.add('gz-standby')
-    standbyIdleKey = ''
+    map.triggerRepaint()
   }
 
-  function landingLoaded(): boolean {
-    if (!standby || !standbyReady) return true
-    return landingKey !== '' && standbyIdleKey === landingKey
+  /** Is `v` fully drawn by one of the maps (ready to be shown at once)? */
+  function isDrawn(v: LensView): boolean {
+    if (!standby || !standbyReady || !map) return true
+    const k = keyOf(v)
+    return [map, standby].some((m) => drawn(m) && keyOf(viewOf.get(m)!) === k)
   }
 
   function drive(s: LensDrive) {
     if (!ready || !map) return
     if (s.id !== currentId) setCurrent(s.id)
-    if (standby && standbyReady) {
-      const next = s.landing ? keyOf(s.landing) : ''
-      // Leaving a place we landed on with a swap: the other map came down through the
-      // zoomed-out views of this place and still has those tiles, while the visible one only
-      // ever drew street level. Both show the same view, so hand back unnoticed before rising.
-      if (
-        next !== landingKey &&
-        landingKey !== '' &&
-        landingKey === swappedKey &&
-        viewKey.get(standby) === viewKey.get(map)
-      ) {
-        swap()
-        swappedKey = ''
-      }
+    const cur = s.view
+    if (cur && standby && standbyReady && drawn(standby)) {
+      const back = viewOf.get(standby)!
+      const front = idleOf.get(map)
+      const span = 360 / 2 ** cur.zoom
+      const near = Math.abs(back.lat - cur.lat) < span * 0.25 && Math.abs(normLon(back.lon - cur.lon)) < span * 0.25
+      const arrived = keyOf(back) === keyOf(cur)
+      const outOfFront = !front || cur.zoom < front.zoom - 0.3
+      if (arrived || (near && outOfFront && back.zoom <= cur.zoom + 0.05)) swap()
     }
-    if (s.view) jump(map, s.view)
-    if (standby && standbyReady) {
-      landingKey = s.landing ? keyOf(s.landing) : ''
-      if (s.landing) jump(standby, s.landing)
-      // Landed on the view the standby map has already drawn: show that one instead.
-      if (
-        s.view &&
-        landingKey &&
-        landingKey !== swappedKey &&
-        keyOf(s.view) === landingKey &&
-        standbyIdleKey === landingKey
-      ) {
-        swappedKey = landingKey
-        swap()
-      }
-    }
+    if (cur) jump(map, cur)
+    if (s.next && standby && standbyReady) jump(standby, s.next)
     if (s.visible !== shown || s.arrived !== arrived) {
       shown = s.visible
       arrived = s.arrived
@@ -482,14 +475,17 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
         refresh()
         sync()
         if (!ctx.driven || disposed) return
-        // Second, hidden map for the switch landings (created once the first one is up).
+        // Second ("back") map for the switch stops (created once the first one is up).
+        container.classList.add('gz-front')
         const target = document.createElement('div')
         target.className = 'gz-lens-map gz-standby'
         container.after(target)
         const s = create(target)
         standby = s
+        // Remember the view each map has fully drawn.
         const onIdle = (which: MapLibreMap) => () => {
-          if (which === standby) standbyIdleKey = viewKey.get(which) ?? ''
+          const at = viewOf.get(which)
+          if (at) idleOf.set(which, at)
         }
         s.on('idle', onIdle(s))
         m.on('idle', onIdle(m))
@@ -514,7 +510,7 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
   return {
     ready: () => ready && !!map,
     tilesLoaded: () => !!map && map.areTilesLoaded(),
-    landingLoaded,
+    isDrawn,
     prefetch,
     near: NEAR,
     drive,
