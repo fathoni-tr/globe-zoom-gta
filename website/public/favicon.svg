@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="globe" cx="38%" cy="34%" r="72%">
+      <stop offset="0" stop-color="#3a7c80"/>
+      <stop offset="1" stop-color="#0c2328"/>
+    </radialGradient>
+    <clipPath id="disc"><circle cx="32" cy="32" r="18"/></clipPath>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#0a1114"/>
+  <circle cx="32" cy="32" r="18" fill="url(#globe)"/>
+  <g clip-path="url(#disc)" fill="none" stroke="#efe6c8" stroke-opacity=".45" stroke-width="1.8">
+    <ellipse cx="32" cy="32" rx="18" ry="6.5"/>
+    <ellipse cx="32" cy="32" rx="7.5" ry="18"/>
+  </g>
+  <circle cx="32" cy="32" r="18" fill="none" stroke="#efe6c8" stroke-opacity=".85" stroke-width="2"/>
+  <g fill="none" stroke="#efe6c8" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7 17V7h10M47 7h10v10M57 47v10H47M17 57H7V47"/>
+  </g>
+  <circle cx="38.5" cy="36.5" r="5.5" fill="#30d158" stroke="#0a1114" stroke-width="2.2"/>
+</svg>
