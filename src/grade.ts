@@ -30,28 +30,31 @@ function tintRamp(c: RGB): Ramp {
   ]
 }
 
-let grainUrl: string | null = null
-/** Small tileable noise texture (generated once per page). */
-function grain(): string {
-  if (grainUrl !== null) return grainUrl
-  grainUrl = ''
-  try {
-    const c = document.createElement('canvas')
-    c.width = c.height = 128
-    const g = c.getContext('2d')
-    if (!g) return grainUrl
-    const img = g.createImageData(128, 128)
-    for (let i = 0; i < img.data.length; i += 4) {
-      const v = Math.random() * 255
-      img.data[i] = img.data[i + 1] = img.data[i + 2] = v
-      img.data[i + 3] = 255
+let grainUrl: Promise<string> | null = null
+/**
+ * Small tileable noise texture (generated once per page). Encoded with `toBlob`, off the main
+ * thread: a synchronous `toDataURL` of incompressible noise blocked page load for ~50 ms.
+ */
+function grain(): Promise<string> {
+  return (grainUrl ??= new Promise((resolve) => {
+    try {
+      const c = document.createElement('canvas')
+      c.width = c.height = 128
+      const g = c.getContext('2d')
+      if (!g) return resolve('')
+      const img = g.createImageData(128, 128)
+      for (let i = 0; i < img.data.length; i += 4) {
+        const v = Math.random() * 255
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = v
+        img.data[i + 3] = 255
+      }
+      g.putImageData(img, 0, 0)
+      c.toBlob((b) => resolve(b ? URL.createObjectURL(b) : ''), 'image/png')
+    } catch {
+      // Canvas unavailable: no grain.
+      resolve('')
     }
-    g.putImageData(img, 0, 0)
-    grainUrl = c.toDataURL('image/png')
-  } catch {
-    // Canvas unavailable: no grain.
-  }
-  return grainUrl
+  }))
 }
 
 let uid = 0
@@ -119,8 +122,9 @@ export function createSwitchFx(): SwitchFx {
   const grainEl = layer('grain')
   const flashEl = layer('flash')
   el.append(svg)
-  const url = grain()
-  if (url) grainEl.style.backgroundImage = `url(${url})`
+  void grain().then((url) => {
+    if (url) grainEl.style.backgroundImage = `url(${url})`
+  })
 
   const shown = { grade: '', split: '', edges: '', grain: '', flash: '' }
   const set = (key: 'edges' | 'grain' | 'flash', n: HTMLElement, v: number) => {
