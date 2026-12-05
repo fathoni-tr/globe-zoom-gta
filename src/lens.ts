@@ -49,6 +49,8 @@ export interface LensContext {
    * the lens does not run its own zoom choreography.
    */
   driven?: boolean
+  /** Load MapLibre on the first user gesture instead of right after page load. */
+  lazy?: boolean
 }
 
 export interface LensDrive {
@@ -508,10 +510,14 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
 
   // Loaded once the page settles so the first hover does not wait for the download.
   let due = false
-  const delayTimer = window.setTimeout(() => {
+  const gestures = ['pointerdown', 'keydown', 'wheel'] as const
+  const begin = () => {
+    for (const g of gestures) document.removeEventListener(g, begin, { capture: true })
     due = true
     void start()
-  }, options.delay ?? 400)
+  }
+  const delayTimer = ctx.lazy ? 0 : window.setTimeout(begin, options.delay ?? 400)
+  if (ctx.lazy) for (const g of gestures) document.addEventListener(g, begin, { capture: true, passive: true })
 
   return {
     ready: () => ready && !!map,
@@ -529,6 +535,7 @@ export function createLens(root: HTMLElement, options: GlobeZoomMapOptions, ctx:
     destroy() {
       disposed = true
       clearTimeout(delayTimer)
+      for (const g of gestures) document.removeEventListener(g, begin, { capture: true })
       clearTimeout(timer)
       map?.remove()
       map = null

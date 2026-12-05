@@ -676,6 +676,18 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
   })
   requestAnimationFrame(() => canvas.classList.add('gz-shown'))
 
+  // Software WebGL (no GPU: VMs, remote desktops, lab test machines): MapLibre's setup freezes
+  // the page for seconds there, so it waits for the user's first gesture instead.
+  const softwareGL = (() => {
+    try {
+      const gl = (canvas.getContext('webgl2') ?? canvas.getContext('webgl')) as WebGLRenderingContext | null
+      const ext = gl?.getExtension('WEBGL_debug_renderer_info')
+      return !!ext && /swiftshader|llvmpipe|softpipe|software/i.test(String(gl!.getParameter(ext.UNMASKED_RENDERER_WEBGL)))
+    } catch {
+      return false
+    }
+  })()
+
   if (o.map !== false && !intro) {
     lens = createLens(root, o.map, {
       dark: o.dark,
@@ -689,6 +701,7 @@ export function createGlobeZoom(container: HTMLElement, options: GlobeZoomOption
       strokeColor: () =>
         getComputedStyle(root).getPropertyValue('--_gz-s').trim() || o.stroke,
       driven: switchMode,
+      lazy: softwareGL,
       hold(id) {
         if (holdId === id) return
         holdId = id
