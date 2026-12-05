@@ -40,13 +40,14 @@ function grain(): Promise<string> {
     try {
       const c = document.createElement('canvas')
       c.width = c.height = 128
-      const g = c.getContext('2d')
+      // CPU-backed canvas: a GPU one costs hundreds of ms to set up without a real GPU.
+      const g = c.getContext('2d', { willReadFrequently: true })
       if (!g) return resolve('')
       const img = g.createImageData(128, 128)
-      for (let i = 0; i < img.data.length; i += 4) {
-        const v = Math.random() * 255
-        img.data[i] = img.data[i + 1] = img.data[i + 2] = v
-        img.data[i + 3] = 255
+      const d = img.data
+      for (let i = 0; i < d.length; i += 4) {
+        d[i] = d[i + 1] = d[i + 2] = Math.random() * 255
+        d[i + 3] = 255
       }
       g.putImageData(img, 0, 0)
       c.toBlob((b) => resolve(b ? URL.createObjectURL(b) : ''), 'image/png')
